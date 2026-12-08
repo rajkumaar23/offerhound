@@ -1,0 +1,25 @@
+version: 2
+updates:
+  # Go module deps + toolchain.
+  - package-ecosystem: gomod
+    directory: "/"
+    schedule:
+      interval: daily
+      time: "12:45"
+      timezone: America/Los_Angeles
+    open-pull-requests-limit: 10
+
+  # Dockerfile base images (golang builder + debian-slim runtime).
+  - package-ecosystem: docker
+    directory: "/"
+    schedule:
+      interval: daily
+      time: "12:45"
+      timezone: America/Los_Angeles
+    open-pull-requests-limit: 5
+
+  # Action pins in .github/workflows (ci.yml, docker.yml).
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly

@@ -162,13 +162,18 @@ func TestHumanRoundTrip(t *testing.T) {
 
 func TestExpiringSoonSortsFirst(t *testing.T) {
 	s := newTestStore(t)
+	// Relative dates: hardcoded calendar dates turn this into a time bomb
+	// (the original 2026-12-01 "Soon" fixture expired and the test has been
+	// red ever since — date('now') legitimately sank it into the expired-last
+	// group). day(n) keeps the intent: soonest-future first, expired last.
+	day := func(n int) string { return time.Now().UTC().AddDate(0, 0, n).Format("2006-01-02") }
 	s.Ingest("amy", "c1", nil, []offer.Offer{
 		{ID: "a", Bank: "c1", Merchant: "Far", RewardText: "x", Status: offer.Eligible,
-			ExpiryDate: "2030-06-01"},
+			ExpiryDate: day(180)},
 		{ID: "b", Bank: "c1", Merchant: "Soon", RewardText: "y", Status: offer.Eligible,
-			ExpiryDate: "2026-12-01"},
+			ExpiryDate: day(3)},
 		{ID: "c", Bank: "c1", Merchant: "Gone", RewardText: "z", Status: offer.Eligible,
-			ExpiryDate: "2020-01-01"},
+			ExpiryDate: day(-30)},
 	}, true, "")
 	all, _ := s.Search(Query{User: "amy"})
 	if len(all) != 3 || all[0].Merchant != "Soon" {
