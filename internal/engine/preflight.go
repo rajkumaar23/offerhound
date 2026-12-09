@@ -195,11 +195,11 @@ func launchProbe() error {
 	defer allocCancel()
 	tctx, tabCancel := chromedp.NewContext(alloc)
 	defer tabCancel()
-	var out int
-	return chromedp.Run(tctx,
-		chromedp.Navigate("about:blank"),
-		chromedp.Evaluate(`1+1`, &out),
-	)
+	if err := chromedp.Do(tctx, chromedp.Navigate("about:blank")); err != nil {
+		return err
+	}
+	_, err := chromedp.Run(tctx, chromedp.Evaluate[int](`1+1`))
+	return err
 }
 
 // PreflightFailed reports whether any check is a hard failure.

@@ -9,9 +9,10 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/input"
-	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/remote"
 	"github.com/rajkumaar23/offerhound/internal/config"
 )
 
@@ -43,7 +44,7 @@ func NewBrowser(b config.BrowserConfig, baseURL string) (Browser, error) {
 }
 
 func attach(b config.BrowserConfig) (Browser, error) {
-	alloc, allocCancel := chromedp.NewRemoteAllocator(context.Background(), b.CDPURL)
+	alloc, allocCancel := remote.NewAllocator(context.Background(), b.CDPURL)
 	return &cdpBrowser{alloc: alloc, allocCancel: allocCancel}, nil
 }
 
@@ -115,18 +116,14 @@ func (b *cdpBrowser) Navigate(ctx context.Context, url string) error {
 	if err := b.ensureTab(ctx); err != nil {
 		return err
 	}
-	return chromedp.Run(b.tab, chromedp.Navigate(url), chromedp.WaitReady("body"))
+	return chromedp.Do(b.tab, chromedp.Navigate(url), chromedp.WaitReady("body"))
 }
 
 func (b *cdpBrowser) EvaluateJSON(ctx context.Context, expr string) (string, error) {
 	if err := b.ensureTab(ctx); err != nil {
 		return "", err
 	}
-	var out string
-	err := chromedp.Run(b.tab, chromedp.Evaluate(expr, &out,
-		func(p *runtime.EvaluateParams) *runtime.EvaluateParams {
-			return p.WithAwaitPromise(true)
-		}))
+	out, err := chromedp.Run(b.tab, chromedp.Evaluate[string](expr, chromedp.EvalAwaitPromise))
 	if err != nil {
 		return "", err
 	}
@@ -141,14 +138,14 @@ func (b *cdpBrowser) WaitFor(ctx context.Context, sel, jsPath string, mustExist 
 	defer cancel()
 	if jsPath != "" {
 		if mustExist {
-			return chromedp.Run(cctx, chromedp.WaitVisible(jsPath, chromedp.ByJSPath))
+			return chromedp.Do(cctx, chromedp.WaitVisible(chromedp.JSPath(jsPath)))
 		}
-		return chromedp.Run(cctx, chromedp.WaitNotPresent(jsPath, chromedp.ByJSPath))
+		return chromedp.Do(cctx, chromedp.WaitNotPresent(chromedp.JSPath(jsPath)))
 	}
 	if mustExist {
-		return chromedp.Run(cctx, chromedp.WaitVisible(sel))
+		return chromedp.Do(cctx, chromedp.WaitVisible(sel))
 	}
-	return chromedp.Run(cctx, chromedp.WaitNotPresent(sel))
+	return chromedp.Do(cctx, chromedp.WaitNotPresent(sel))
 }
 
 func (b *cdpBrowser) Click(ctx context.Context, sel, jsPath string, trusted bool, timeout time.Duration) error {
@@ -168,13 +165,16 @@ func (b *cdpBrowser) Click(ctx context.Context, sel, jsPath string, trusted bool
 	}
 	// Trusted path: chromedp.Click dispatches real Input-domain mouse
 	// events (unlike JS el.click()), which popup blockers accept.
-	target, by := sel, chromedp.ByQuery
 	if jsPath != "" {
-		target, by = jsPath, chromedp.ByJSPath
+		js := chromedp.JSPath(jsPath)
+		return chromedp.Do(cctx,
+			chromedp.WaitVisible(js),
+			chromedp.Click(js))
 	}
-	return chromedp.Run(cctx,
-		chromedp.WaitVisible(target, by),
-		chromedp.Click(target, by))
+	css := chromedp.CSS(sel)
+	return chromedp.Do(cctx,
+		chromedp.WaitVisible(css),
+		chromedp.Click(css))
 }
 
 func (b *cdpBrowser) Fill(ctx context.Context, sel, jsPath, value string) error {
@@ -230,7 +230,10 @@ func (b *cdpBrowser) typeInto(ctx context.Context, sel, value string) error {
 	}
 	humanPause(350, 800) // "read the page" before touching the field
 	for _, r := range value {
-		if err := chromedp.Run(b.tab, input.InsertText(string(r))); err != nil {
+		if err := chromedp.Do(b.tab, chromedp.Func(func(actx context.Context, t *chromedp.Target) error {
+			_, err := cdp.Call(actx, t, input.InsertText, input.InsertTextParams{Text: string(r)})
+			return err
+		})); err != nil {
 			return err
 		}
 		humanPause(45, 140)
@@ -258,9 +261,7 @@ func (b *cdpBrowser) CurrentURL(ctx context.Context) (string, error) {
 	if err := b.ensureTab(ctx); err != nil {
 		return "", err
 	}
-	var u string
-	err := chromedp.Run(b.tab, chromedp.Location(&u))
-	return u, err
+	return chromedp.Run(b.tab, chromedp.Location())
 }
 
 func (b *cdpBrowser) Close() {
