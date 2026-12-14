@@ -174,9 +174,10 @@ type FetchAPISpec struct {
 // NoteBlock renders one notes block from an array in the detail document:
 // every element of Root becomes "PrefixFrom: TextFrom[0]\nTextFrom[1]…".
 // Handles both {title, markdownTextSections[]} term shapes and
-// {name, displayAmount} rate-category shapes.
+// {name, displayAmount} rate-category shapes. A Root that resolves to a
+// single OBJECT (an address block, say) renders as a one-element list.
 type NoteBlock struct {
-	Root       string `yaml:"root"`       // gjson path to an array
+	Root       string `yaml:"root"`       // gjson path to an array (or object)
 	PrefixFrom string `yaml:"prefixFrom"` // element field used as "Title:" (optional)
 	TextFrom   string `yaml:"textFrom"`   // element field(s) (string or array of strings)
 	Skip       bool   `yaml:"skip"`       // prefix only, no body (renders the list)
@@ -184,12 +185,13 @@ type NoteBlock struct {
 
 // DetailSpec fetches a per-offer document to fill fields the list/grid
 // payload omits (fine print, category rates, terms link). The URL template
-// sees the loop vars plus .offer.{id,merchant,title}. Failures skip the
-// enrichment for that offer; they never fail the run.
+// sees the loop vars plus .offer.{id,sourceId,merchant,title}. Failures skip
+// the enrichment for that offer; they never fail the run.
 type DetailSpec struct {
 	URL       string            `yaml:"fetchApi"`
 	Headers   map[string]string `yaml:"headers"`
 	Decode    *DecodeSpec       `yaml:"decode"`
+	Direct    bool              `yaml:"direct"` // server-side GET instead of in-tab fetch()
 	Notes     []NoteBlock       `yaml:"notes"`
 	TermsPath string            `yaml:"termsPath"` // gjson path for termsUrl (optional)
 }

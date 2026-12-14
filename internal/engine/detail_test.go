@@ -163,3 +163,13 @@ func TestDetailEnrichment(t *testing.T) {
 }
 
 type offerT struct{ notes string }
+
+// A NoteBlock root that resolves to a single OBJECT (an address block)
+// renders as a one-element list.
+func TestBuildDetailNotesObjectRoot(t *testing.T) {
+	doc := []byte(`{"display_modules":[{"data":{"address":{"display_address":"123 Main St, Seattle WA"}}}]}`)
+	blocks := []config.NoteBlock{{Root: "display_modules.0.data.address", TextFrom: "display_address"}}
+	if got := buildDetailNotes(doc, blocks); got != "123 Main St, Seattle WA" {
+		t.Fatalf("got %q", got)
+	}
+}

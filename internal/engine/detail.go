@@ -29,6 +29,11 @@ func (r *Runner) enrichDetails(ctx context.Context, f *config.FetchAPISpec, vars
 		r.logf("detail headers (%s): %v", f.Name, herr)
 		return
 	}
+	// Direct detail fetches need no browser tab (browserless sources).
+	fetchFn := r.fetch
+	if f.Detail.Direct {
+		fetchFn = r.fetchDirect
+	}
 	for id, group := range byID {
 		dvars := make(map[string]any, len(vars)+1)
 		for k, v := range vars {
@@ -44,7 +49,7 @@ func (r *Runner) enrichDetails(ctx context.Context, f *config.FetchAPISpec, vars
 		if err := lim.acquire(); err != nil {
 			return
 		}
-		body, status, retryAfter, err := r.fetch(ctx, u, hdrs)
+		body, status, retryAfter, err := fetchFn(ctx, u, hdrs)
 		if status == 429 {
 			lim.penalize() // shared session quota: a 429 here means slow down everywhere
 			// one polite retry — the portals throttle bursty detail callers
@@ -60,7 +65,7 @@ func (r *Runner) enrichDetails(ctx context.Context, f *config.FetchAPISpec, vars
 				return
 			case <-time.After(wait):
 			}
-			body, status, _, err = r.fetch(ctx, u, hdrs)
+			body, status, _, err = fetchFn(ctx, u, hdrs)
 		}
 		if err != nil || status < 200 || status >= 300 {
 			r.logf("detail fetch skipped (%s): status=%d err=%v", id, status, err)
@@ -99,8 +104,16 @@ func buildDetailNotes(doc []byte, blocks []config.NoteBlock) string {
 			continue
 		}
 		arr := getArr(doc, b.Root)
-		if !arr.Exists() || !arr.IsArray() {
+		if !arr.Exists() {
 			continue
+		}
+		if !arr.IsArray() {
+			if !arr.IsObject() {
+				continue
+			}
+			// A single-object root (an address block, say) renders as a
+			// one-element list.
+			arr = gjson.Parse("[" + arr.Raw + "]")
 		}
 		var lines []string
 		arr.ForEach(func(_, el gjson.Result) bool {
