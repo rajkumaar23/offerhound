@@ -159,6 +159,7 @@ type FetchAPISpec struct {
 	Devalue  bool              `yaml:"devalue"` // decode SvelteKit flat-array wire format
 	Decode   *DecodeSpec       `yaml:"decode"`  // generalized body decoder (supersedes devalue when set)
 	Headers  map[string]string `yaml:"headers"` // values may be credential refs (env://NAME, file://path)
+	Direct   bool              `yaml:"direct"`  // server-side HTTP GET instead of in-tab fetch()
 	Paginate *Paginate         `yaml:"paginate"`
 	Each     *EachSpec         `yaml:"each"`
 	Extract  *Extract          `yaml:"extract"`

@@ -202,7 +202,7 @@ offers:
 | `waitSelector` / `waitNotVisible` | sync on SPA | `timeout` mandatory — never unbounded |
 | `click` | click element | `trusted: true` ⇒ CDP `Input.dispatchMouseEvent` (React popups block synthetic clicks); `js_path` for generated-Id DOM |
 | `fill` | type into input | `value` / `valueFrom: credential.X`; native-setter + input events for React |
-| `fetchApi` | **in-tab `fetch()` with cookies** | template URL, `saveAs`, `devalue: true`, `headers` (values may be credential refs — `env://NAME`, `file://path` — resolved at run time) |
+| `fetchApi` | **in-tab `fetch()` with cookies** | template URL, `saveAs`, `devalue: true`, `headers` (values may be credential refs — `env://NAME`, `file://path` — resolved at run time), `direct: true` (server-side HTTP GET instead of a tab — for header-auth API-only sources) |
 | `paginate` | follow cursors | `cursorParam`, `cursorPath`, `maxPages`, loop-back stop |
 | `each` | loop over JSON array | `from: <saveAs>`, `items: <jsonpath>`, `as:` |
 | `extract` | map JSON ⇒ offers | `items` path; `fields` (dotted path, `first`, `transform`); `status` const |
