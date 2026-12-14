@@ -59,7 +59,10 @@ function groupOffers(offers) {
   const groups = [];
   const idx = new Map();
   for (const o of offers) {
-    const k = [o.source, o.merchant, o.title, o.rewardText, o.channel].join("\u0000");
+    // sourceId (issuer offer id / store id) keeps same-merchant offers at
+    // different locations as separate cards — the multi-card merge below is
+    // for ONE offer on several cards, not several offers at one merchant.
+    const k = [o.source, o.merchant, o.title, o.rewardText, o.channel, o.sourceId].join("\u0000");
     let g = idx.get(k);
     if (!g) {
       g = { source: o.source, merchant: o.merchant, title: o.title, rewardText: o.rewardText,
