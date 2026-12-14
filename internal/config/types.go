@@ -158,7 +158,7 @@ type FetchAPISpec struct {
 	SaveAs   string            `yaml:"saveAs"`
 	Devalue  bool              `yaml:"devalue"` // decode SvelteKit flat-array wire format
 	Decode   *DecodeSpec       `yaml:"decode"`  // generalized body decoder (supersedes devalue when set)
-	Headers  map[string]string `yaml:"headers"`
+	Headers  map[string]string `yaml:"headers"` // values may be credential refs (env://NAME, file://path)
 	Paginate *Paginate         `yaml:"paginate"`
 	Each     *EachSpec         `yaml:"each"`
 	Extract  *Extract          `yaml:"extract"`

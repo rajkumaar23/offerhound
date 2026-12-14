@@ -133,6 +133,10 @@ func (r *Runner) fetchExtract(ctx context.Context, f *config.FetchAPISpec, vars 
 	if err != nil {
 		return fmt.Errorf("url template: %w", err)
 	}
+	hdrs, err := resolveHeaders(f.Headers)
+	if err != nil {
+		return fmt.Errorf("headers (%s): %w", f.Name, err)
+	}
 	cursor := ""
 	pages := 0
 	gave429Retry := false
@@ -146,7 +150,7 @@ func (r *Runner) fetchExtract(ctx context.Context, f *config.FetchAPISpec, vars 
 			}
 			pageURL += sep + f.Paginate.CursorParam + "=" + url.QueryEscape(cursor)
 		}
-		body, status, retryAfter, err := r.fetch(ctx, pageURL, f.Headers)
+		body, status, retryAfter, err := r.fetch(ctx, pageURL, hdrs)
 		if err != nil {
 			return err
 		}

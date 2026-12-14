@@ -202,7 +202,7 @@ offers:
 | `waitSelector` / `waitNotVisible` | sync on SPA | `timeout` mandatory — never unbounded |
 | `click` | click element | `trusted: true` ⇒ CDP `Input.dispatchMouseEvent` (React popups block synthetic clicks); `js_path` for generated-Id DOM |
 | `fill` | type into input | `value` / `valueFrom: credential.X`; native-setter + input events for React |
-| `fetchApi` | **in-tab `fetch()` with cookies** | template URL, `saveAs`, `devalue: true`, `headers` |
+| `fetchApi` | **in-tab `fetch()` with cookies** | template URL, `saveAs`, `devalue: true`, `headers` (values may be credential refs — `env://NAME`, `file://path` — resolved at run time) |
 | `paginate` | follow cursors | `cursorParam`, `cursorPath`, `maxPages`, loop-back stop |
 | `each` | loop over JSON array | `from: <saveAs>`, `items: <jsonpath>`, `as:` |
 | `extract` | map JSON ⇒ offers | `items` path; `fields` (dotted path, `first`, `transform`); `status` const |
@@ -295,9 +295,10 @@ pattern (token-authed local POST /api/ingest) so external collectors
 
 ## 7. Security posture
 
-- Credentials only via `env://` / OS keyring (`keyring://`) at run time;
-  never in YAML, logs, DB, or the UI. Config lint (`offerhound verify`) flags
-  suspicious literal-looking credential fields.
+- Credentials only via `env://` / `file://` references (or the OS keyring)
+  at run time — in the `credentials:` map AND in `fetchApi`/`detail` header
+  values; never as literals in YAML, logs, DB, or the UI. Config lint
+  (`offerhound verify`) flags suspicious literal-looking credential fields.
 - Web UI binds `127.0.0.1` by default; LAN exposure requires explicit
   `--listen` **and** generates an access token printed once.
 - TLS interception: none. attach-mode CDP URLs are LAN-trust.

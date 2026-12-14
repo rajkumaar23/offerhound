@@ -24,6 +24,11 @@ func (r *Runner) enrichDetails(ctx context.Context, f *config.FetchAPISpec, vars
 		}
 		byID[id] = append(byID[id], &offers[i])
 	}
+	hdrs, herr := resolveHeaders(f.Detail.Headers)
+	if herr != nil {
+		r.logf("detail headers (%s): %v", f.Name, herr)
+		return
+	}
 	for id, group := range byID {
 		dvars := make(map[string]any, len(vars)+1)
 		for k, v := range vars {
@@ -39,7 +44,7 @@ func (r *Runner) enrichDetails(ctx context.Context, f *config.FetchAPISpec, vars
 		if err := lim.acquire(); err != nil {
 			return
 		}
-		body, status, retryAfter, err := r.fetch(ctx, u, f.Detail.Headers)
+		body, status, retryAfter, err := r.fetch(ctx, u, hdrs)
 		if status == 429 {
 			lim.penalize() // shared session quota: a 429 here means slow down everywhere
 			// one polite retry — the portals throttle bursty detail callers
@@ -55,7 +60,7 @@ func (r *Runner) enrichDetails(ctx context.Context, f *config.FetchAPISpec, vars
 				return
 			case <-time.After(wait):
 			}
-			body, status, _, err = r.fetch(ctx, u, f.Detail.Headers)
+			body, status, _, err = r.fetch(ctx, u, hdrs)
 		}
 		if err != nil || status < 200 || status >= 300 {
 			r.logf("detail fetch skipped (%s): status=%d err=%v", id, status, err)
