@@ -233,6 +233,7 @@ type stepYAML struct {
 	FetchAPI     string            `yaml:"fetchApi"`
 	SaveAs       string            `yaml:"saveAs"`
 	Devalue      bool              `yaml:"devalue"`
+	Direct       bool              `yaml:"direct"`
 	Decode       *DecodeSpec       `yaml:"decode"`
 	Headers      map[string]string `yaml:"headers"`
 	Paginate     *Paginate         `yaml:"paginate"`
@@ -258,7 +259,7 @@ func (s *Step) UnmarshalYAML(value *yaml.Node) error {
 		s.FetchAPI = &FetchAPISpec{
 			Name: y.Name, URL: y.FetchAPI, SaveAs: y.SaveAs, Devalue: y.Devalue,
 			Decode: y.Decode, Headers: y.Headers, Paginate: y.Paginate, Each: y.Each, Detail: y.Detail,
-			Extract: y.Extract, Cards: y.Cards,
+			Extract: y.Extract, Cards: y.Cards, Direct: y.Direct,
 		}
 	}
 	return nil
