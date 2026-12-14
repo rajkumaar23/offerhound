@@ -52,6 +52,11 @@ offerhound serve --listen 0.0.0.0:8090   # token printed once
 offerhound serve --no-remote-icons       # keep browser pings off the icon CDN
 ```
 
+Prebuilt binaries (linux/darwin/windows × amd64/arm64) ship with every
+[GitHub release](https://github.com/rajkumaar23/offerhound/releases) — no Go
+toolchain needed. The multi-arch container image is published per-commit as
+well: `ghcr.io/rajkumaar23/offerhound:sha-<shortsha>` plus `latest`.
+
 Bring your own source configs: drop YAML files into `~/.offerhound/configs`
 (start from [docs/examples](docs/examples/)).
 
