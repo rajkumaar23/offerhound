@@ -63,7 +63,7 @@ function groupOffers(offers) {
     let g = idx.get(k);
     if (!g) {
       g = { bank: o.bank, merchant: o.merchant, title: o.title, rewardText: o.rewardText,
-            channel: o.channel, description: o.description, cards: [] };
+            channel: o.channel, source: o.source, description: o.description, cards: [] };
       idx.set(k, g);
       groups.push(g);
     }
@@ -108,6 +108,7 @@ async function renderResults() {
         <span class="tag ${allAdded ? "status-added" : "status-open"}">${
           allAdded ? "added ✓" : someAdded ? "added ✓ on " + g.cards.filter((c) => c.status === "enrolled").length + " of " + g.cards.length : "not added"}</span>
         ${g.channel ? `<span class="tag">${esc(g.channel)}</span>` : ""}
+        ${g.source ? `<span class="tag">${esc(g.source)}</span>` : ""}
         ${expiring && dl >= 0 ? `<span class="tag expiring">${dl}d left</span>` : ""}
         ${hasNotes ? `<span class="tag has-notes">fine print ›</span>` : ""}
       </div></button>`;
@@ -128,11 +129,11 @@ function openSheet(g) {
   }).join("");
   $("#sheetBody").innerHTML = `
     <h2>${esc(g.merchant)} <span style="color:var(--accent-hi)">${esc(g.rewardText)}</span></h2>
-    <div class="sub">${esc(g.bank)}${g.channel ? " · " + esc(g.channel) : ""}</div>
+    <div class="sub">${esc(g.source || g.bank)}${g.channel ? " · " + esc(g.channel) : ""}</div>
     ${g.description ? `<h3>Description</h3><div class="notes">${esc(g.description)}</div>` : ""}
     <h3>On your cards (${g.cards.length})</h3>${perCard}
     ${g.cards.map((c) => c.termsUrl).filter(Boolean).map(safeURL).filter(Boolean).length ? `<h3>Terms</h3><a href="${g.cards.map((c) => c.termsUrl).filter(Boolean).map(safeURL).filter(Boolean)[0]}" target="_blank" rel="noopener">offer terms ↗</a>` : ""}
-    ${g.cards.map((c) => c.detailUrl).filter(Boolean).map(safeURL).filter(Boolean).length ? `<h3>At the bank</h3><a href="${g.cards.map((c) => c.detailUrl).filter(Boolean).map(safeURL).filter(Boolean)[0]}" target="_blank" rel="noopener">open the issuer's page ↗</a>` : ""}`;
+    ${g.cards.map((c) => c.detailUrl).filter(Boolean).map(safeURL).filter(Boolean).length ? `<h3>At the source</h3><a href="${g.cards.map((c) => c.detailUrl).filter(Boolean).map(safeURL).filter(Boolean)[0]}" target="_blank" rel="noopener">open the issuer's page ↗</a>` : ""}`;
   $("#sheet").classList.remove("hidden");
 }
 
@@ -157,7 +158,7 @@ async function renderBanks() {
   $("#banks").innerHTML = banks.map((b) =>
     `<span class="bank"><span class="dot ${esc(b.status)}"></span>${esc(b.name)}:
      ${b.lastSync ? esc(shortAgo(b.lastSync)) : "never"}</span>`).join("");
-  const chips = ["<button class='chip on' data-bank=''>All banks</button>"]
+  const chips = ["<button class='chip on' data-bank=''>All sources</button>"]
     .concat(banks.map((b) =>
       `<button class="chip" data-bank="${esc(b.key)}">${esc(b.name)}</button>`));
   $("#bankChips").innerHTML = chips.join("");
