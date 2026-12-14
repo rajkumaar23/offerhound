@@ -114,3 +114,31 @@ func TestFetchExtractDirectNon2xx(t *testing.T) {
 		t.Fatal("expected error on 401, got nil")
 	}
 }
+
+// A direct-only source needs no Browser at all — Run() with a nil
+// Browser must still collect (the path API-only sources take).
+func TestRunDirectOnlyNoBrowser(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"map_pins":[{"store_name":"Test Store","pin_label":"$5","reward_ids":["abc"]}]}`))
+	}))
+	defer srv.Close()
+	b := &config.Source{
+		ID: "t", Name: "t", BaseURL: srv.URL,
+		Offers: []config.Step{{FetchAPI: &config.FetchAPISpec{
+			Name: "d", URL: srv.URL + "/dash", Direct: true,
+			Extract: &config.Extract{Items: "$.map_pins[*]",
+				Fields: map[string]config.FieldMap{"merchant": {Path: "store_name"}}},
+		}}},
+	}
+	if b.NeedsBrowser() {
+		t.Fatal("direct-only source should not need a browser")
+	}
+	r := &Runner{Source: b, Log: io.Discard} // Browser intentionally nil
+	res := r.Run(context.Background())
+	if res.Err != nil {
+		t.Fatal(res.Err)
+	}
+	if len(res.Offers) != 1 || res.Offers[0].Merchant != "Test Store" {
+		t.Fatalf("offers: %+v", res.Offers)
+	}
+}

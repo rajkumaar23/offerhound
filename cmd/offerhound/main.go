@@ -155,11 +155,17 @@ func syncSource(ctx context.Context, b *config.Source, worker string, verbose bo
 	}
 	defer st.Close()
 
-	br, err := engine.NewBrowser(b.Browser, b.BaseURL)
-	if err != nil {
-		return err
+	// Direct-only API sources (no login, every step direct) run entirely
+	// server-side — no browser tab needed, none launched.
+	var br engine.Browser
+	if b.NeedsBrowser() {
+		var err error
+		br, err = engine.NewBrowser(b.Browser, b.BaseURL)
+		if err != nil {
+			return err
+		}
+		defer br.Close()
 	}
-	defer br.Close()
 
 	var gate engine.Gate = &engine.StoreGate{Store: st, User: flagUser}
 	var client *engine.Client

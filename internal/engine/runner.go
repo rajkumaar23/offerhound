@@ -60,9 +60,14 @@ func (r *Runner) now() time.Time {
 // Run executes login (probe-gated) then all offers steps.
 func (r *Runner) Run(ctx context.Context) Result {
 	res := Result{Complete: true}
-	if err := r.Browser.Navigate(ctx, r.Source.BaseURL); err != nil {
-		res.Err = fmt.Errorf("open base url: %w", err)
-		return res
+	// Direct-only sources carry no Browser at all — everything below
+	// that needs a tab is login/waitSelector territory, which such
+	// configs are not allowed to have anyway.
+	if r.Browser != nil {
+		if err := r.Browser.Navigate(ctx, r.Source.BaseURL); err != nil {
+			res.Err = fmt.Errorf("open base url: %w", err)
+			return res
+		}
 	}
 	if r.Source.Login != nil {
 		signedIn, err := r.probe(ctx)

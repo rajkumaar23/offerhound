@@ -314,6 +314,21 @@ var (
 	assignVar = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]{0,127}$`)
 )
 
+// NeedsBrowser reports whether this source's flows need a browser tab.
+// Direct-only API sources (no login section, every offers step direct)
+// run entirely server-side — no browser is launched for them.
+func (b *Source) NeedsBrowser() bool {
+	if b.Login != nil {
+		return true
+	}
+	for _, s := range b.Offers {
+		if s.FetchAPI == nil || !s.FetchAPI.Direct {
+			return true
+		}
+	}
+	return false
+}
+
 // Validate enforces DSL invariants, including the read-only rule: offer
 // flows may not click, type, or pause for humans — scraping only.
 func (b *Source) Validate() error {
