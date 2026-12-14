@@ -36,7 +36,7 @@ func post(t *testing.T, url, token, body string) *http.Response {
 	return resp
 }
 
-const ingestBody = `{"user":"amy","bank":"c1","complete":true,"offers":[
+const ingestBody = `{"user":"amy","source":"c1","complete":true,"offers":[
   {"id":"a","merchant":"Chewy","rewardText":"Up to 7X miles","channel":"Online",
    "status":"eligible","notes":"7X on Autoship only"}]}`
 
@@ -93,7 +93,7 @@ func TestUsersDropdown(t *testing.T) {
 	defer hs.Close()
 	post(t, hs.URL+"/api/ingest", "tok123", ingestBody).Body.Close()
 	post(t, hs.URL+"/api/ingest", "tok123",
-		`{"user":"bob","bank":"examplebank","complete":true,"offers":[
+		`{"user":"bob","source":"examplebank","complete":true,"offers":[
 		  {"id":"z","merchant":"Target","rewardText":"5%","status":"eligible"}]}`).Body.Close()
 
 	resp, _ := http.Get(hs.URL + "/api/users")
@@ -125,7 +125,7 @@ func TestHumanPromptNoScreenshots(t *testing.T) {
 
 	// a sync client asks a human via the server (token-gated write)
 	resp := post(t, hs.URL+"/api/human", "tok123",
-		`{"user":"amy","bank":"c1","prompt":"Enter the SMS code"}`)
+		`{"user":"amy","source":"c1","prompt":"Enter the SMS code"}`)
 	if resp.StatusCode != 200 {
 		t.Fatalf("ask: %d", resp.StatusCode)
 	}
@@ -187,7 +187,7 @@ func TestWhitespaceHashFailsClosed(t *testing.T) {
 	// operator handed us whitespace: NOT open mode — writes must 401 even
 	// with any plaintext token attempt.
 	if resp := post(t, hs.URL+"/api/ingest", "anything",
-		`{"user":"bob","bank":"b","complete":true,"offers":[{"id":"x","merchant":"M","rewardText":"5%","status":"eligible"}]}`); resp.StatusCode != 401 {
+		`{"user":"bob","source":"b","complete":true,"offers":[{"id":"x","merchant":"M","rewardText":"5%","status":"eligible"}]}`); resp.StatusCode != 401 {
 		t.Fatalf("whitespace hash must fail closed, got %d", resp.StatusCode)
 	}
 }

@@ -6,8 +6,8 @@
 
 `offerhound` is a single Go binary that:
 
-1. **Logs into your bank/issuer portals** using a declarative, per-bank YAML
-   config (the **DSL**) — no per-bank Go code.
+1. **Logs into your source/issuer portals** using a declarative, per-source YAML
+   config (the **DSL**) — no per-source Go code.
 2. **Extracts your personalized, login-only card offers** (major issuer
    offer portals, …) into a local SQLite database with a
    normalized schema.
@@ -23,7 +23,7 @@ aggregators like Plaid do not expose them). So offerhound is a *browser
 automation* tool with a data pipeline, not a crawler.
 
 ### Non-goals
-- Never enrolls/adds offers (banks impose per-user and per-offer enrollment
+- Never enrolls/adds offers (sources impose per-user and per-offer enrollment
   caps — scraping is read-only by design; `click` steps are forbidden in
   `offers` flows by config validation).
 - Never stores plaintext credentials — they come from env vars or the OS
@@ -62,7 +62,7 @@ server, a VM with Chrome); the phone needs the UI from *somewhere always up*
   --server https://… --token …` (or cron'd `sync --server …`). All traffic
   is **outbound from the browser host** — no port-forwarding onto the Mac.
 - One server can be fed by N worker hosts (Mac for Cap One's attach-mode,
-  a VM for headless runs). Workers register `(hostID, banks[])`; the UI's
+  a VM for headless runs). Workers register `(hostID, sources[])`; the UI's
   "Run now" enqueues a job any eligible worker claims.
 - **Human 2FA crosses the seam transparently**: worker POSTs
   `needs_you{prompt, screenshot}` → server surfaces it in the phone UI →
@@ -75,7 +75,7 @@ server, a VM with Chrome); the phone needs the UI from *somewhere always up*
                     │              offerhound (1 binary)      │
                     │                                         │
  CLI (cobra)        │  ┌──────────┐   ┌────────────────────┐  │
- offerhound sync ───┼─▶│ Scheduler│──▶│   Engine (per bank)│  │
+ offerhound sync ───┼─▶│ Scheduler│──▶│   Engine (per source)│  │
  offerhound serve ──┼─▶│ robfig/  │   │  chromedp driver   │  │
  offerhound search  │  │ cron     │   │  launch | attach   │  │
                     │  └──────────┘   │  step interpreter  │  │
@@ -85,7 +85,7 @@ server, a VM with Chrome); the phone needs the UI from *somewhere always up*
  │ real      │◀─────┼── attach (CDP over LAN)   ▼             │
  │ Chrome /  │      │                 ┌────────────────────┐  │
  │ Brave     │      │                 │ store (SQLite:     │  │
- └───────────┘      │                 │ offers, banks,     │  │
+ └───────────┘      │                 │ offers, sources,     │  │
    (user's machine) │                 │ runs, human_reqs)  │  │
                     │                 └─────────┬──────────┘  │
                     │  ┌────────────────────┐   │             │
@@ -96,40 +96,40 @@ server, a VM with Chrome); the phone needs the UI from *somewhere always up*
 ```
 
 - **Engine** drives Chrome over CDP via [chromedp](https://github.com/chromedp/chromedp).
-- **Two browser modes**, per bank, configurable:
+- **Two browser modes**, per source, configurable:
   - `launch`: offerhound starts its own Chrome (default). `headless: true` by
-    default; set `headless: false` for banks that fingerprint headless.
+    default; set `headless: false` for sources that fingerprint headless.
   - `attach`: connect to an already-running browser over a CDP URL —
     e.g. a browser you keep signed in on your desktop, reached over a LAN CDP
     URL. This is the escape hatch for CDN-challenged portals that block
     datacenter-style automation but walk right into a real user's browser,
-    and for banks whose sessions live in the user's everyday browser.
-- **Sessions persist** per bank in `profileDir` (cookies survive across
+    and for sources whose sessions live in the user's everyday browser.
+- **Sessions persist** per source in `profileDir` (cookies survive across
   runs). Every sync starts with a cheap `probe`; the `login` flow only runs
   when the probe says we're signed out.
 - **Rate limiting is a first-class config concern** (`rateLimit:`): issuers
   429 aggressively (measured budgets of ~20–25 grid requests/hour on
   mainstream issuers). The
   engine enforces `requestsPerRun` + `delayBetween` + honors `Retry-After`.
-- **Partial runs never clobber good data**: a bank's offers are replaced
+- **Partial runs never clobber good data**: a source's offers are replaced
   atomically only if the run completed every declared source; failed sources
-  keep last-known data and mark the bank `stale`/`partial`.
+  keep last-known data and mark the source `stale`/`partial`.
 
 ## 3. The DSL
 
-One YAML file per bank (drop-in `--configs` dir; examples in `docs/examples/`). Shape: tagged polymorphic steps with
+One YAML file per source (drop-in `--configs` dir; examples in `docs/examples/`). Shape: tagged polymorphic steps with
 up-front validation, so configs fail loudly in CI instead of silently in
 production.
 
 ```yaml
-# banks/examplebank.yaml — fully synthetic illustration of the DSL
+# sources/examplebank.yaml — fully synthetic illustration of the DSL
 id: examplebank
-name: Example Bank Offers
+name: Example Source Offers
 baseUrl: https://offers.example.test
 
 browser:
   mode: launch            # launch | attach
-  headless: true          # false ⇒ real window (banks that fingerprint)
+  headless: true          # false ⇒ real window (sources that fingerprint)
   profileDir: ~/.offerhound/profiles/examplebank
   # mode: attach          # connect to an already-running real browser
   # cdpUrl: http://desktop.local:9222
@@ -154,7 +154,7 @@ login:
     - click:  { selector: "button[type=submit]", trusted: true }
     - human:                               # SMS/push/OTP — pauses, never fails silently
         when: { selector: "input[name=otp]", timeout: 8s }   # only fires if it appears
-        prompt: "Enter the 6-digit code Example Bank texted you"
+        prompt: "Enter the 6-digit code Example Source texted you"
         fill:   { selector: "input[name=otp]", submit: "button.verify" }
         timeout: 10m                       # then run fails as 'needs_you'
 
@@ -213,11 +213,11 @@ offers:
 `click`/`fill` are **rejected by validation inside `offers:`** (read-only rule).
 
 ### Why `fetchApi` instead of scraping?
-Modern bank frontends (often SvelteKit/Next SPAs) already fetch clean
+Modern source frontends (often SvelteKit/Next SPAs) already fetch clean
 JSON; replaying those calls from inside the logged-in tab gives stable
 structured data while keeping the browser's cookies, origin, and TLS/HTTP2
 fingerprint. DOM `extract` (selector-based) remains a v1.x addition for
-server-rendered banks; the DSL keeps one `extract` vocabulary either way.
+server-rendered sources; the DSL keeps one `extract` vocabulary either way.
 
 ## 4. Human-in-the-loop (SMS 2FA & friends)
 
@@ -227,7 +227,7 @@ waits, never guesses.**
 
 1. `human` step fires → run transitions to `needs_you`, screenshot saved.
 2. Notifiers fire: web UI pending badge (htmx poll), optional generic
-   webhook `POST {bank, prompt, runID, screenshotURL}` (user pipes to
+   webhook `POST {source, prompt, runID, screenshotURL}` (user pipes to
    Signal/Telegram/ntfy themselves — v1 ships webhook, no platform lock-in).
 3. Web UI shows the prompt + live screenshot + input box. Submit resolves the
    blocked step (value delivered over an authenticated local token).
@@ -235,7 +235,7 @@ waits, never guesses.**
    next run re-attempts from `probe` (session may have been completed by the
    user in the meantime).
 
-`human.always: true` supports "captcha every login" banks: machine fills
+`human.always: true` supports "captcha every login" sources: machine fills
 credentials, **human** solves + submits — a proven pattern for
 captcha-gated issuers.
 
@@ -264,13 +264,13 @@ not the place to discover exclusions.
 ## 5. Data model (SQLite, modernc.org/sqlite — no cgo)
 
 ```
-banks(key PK, name, status(ok|stale|partial|needs_you|error|never),
+sources(key PK, name, status(ok|stale|partial|needs_you|error|never),
       last_sync, note, cards_json)
-offers(id PK, bank FK, card_label, merchant, title, description,
+offers(id PK, source FK, card_label, merchant, title, description,
        reward_text, reward_value REAL, channel, status(eligible|enrolled),
        notes, terms_url, expiry_date, source, detail_url, scraped_at,
-       UNIQUE(bank, card_label, merchant, reward_text))
-runs(id PK, bank, started, finished, status, error, screenshot_path)
+       UNIQUE(source, card_label, merchant, reward_text))
+runs(id PK, source, started, finished, status, error, screenshot_path)
 human_requests(id PK, run_id, prompt, screenshot_path, state(pending|answered|expired),
                created, responded)
 ```
@@ -288,7 +288,7 @@ pattern (token-authed local POST /api/ingest) so external collectors
   cards: merchant, reward, per-card rows, expiry countdown, added✓ badge.
   **Tapping a card opens the detail sheet** (notes, per-category rates,
   terms link — the "up to 7X" fine print).
-- Bank status strip (green/amber/red + last-sync + "Run now" per bank).
+- Source status strip (green/amber/red + last-sync + "Run now" per source).
 - `Needs you` card with screenshot + OTP form (the 2FA flow above).
 - PWA manifest + offline shell (stale data still useful at the register where
   reception dies; freshness shown honestly, never hidden).
@@ -304,7 +304,7 @@ pattern (token-authed local POST /api/ingest) so external collectors
 - TLS interception: none. attach-mode CDP URLs are LAN-trust.
 - All automation is read-only by construction (see validation rule above).
 - Users run this with their own accounts under their own ToS — README says
-  the quiet-part-out-loud: banks may rate-limit or block automation; that is
+  the quiet-part-out-loud: sources may rate-limit or block automation; that is
   the user's risk, offerhound only paces politely.
 
 ## 8. Repo split
@@ -322,9 +322,9 @@ pattern (token-authed local POST /api/ingest) so external collectors
 | mile | deliverable | acceptance |
 |---|---|---|
 | **M0** (this PR) | skeleton: cobra CLI (`sync/serve/verify/search/init`), config loader + validator, step structs, store + migration, web shell with search UI, CI, goreleaser | `go build ./... && go vet && golangci-lint && go test` green; `offerhound verify docs/examples` passes |
-| **M1** | chromedp engine: launch/attach, probe-login short-circuit, fetchApi/paginate/devalue/extract, rate limiter, partial-safe writes | e2e test against a local fake-bank fixture server (golden HTTP) |
-| **M2** | human gate + webhooks + screenshots; keyring creds; scheduler + alerts (new/expiring offers via webhook) | manual: SMS-2FA bank completes via phone in <2 min |
-| **M3** | community configs repo seeds (sanitized per CONTRIBUTING); docs site; screenshots/GIF | 3 banks green on the maintainer's cards |
+| **M1** | chromedp engine: launch/attach, probe-login short-circuit, fetchApi/paginate/devalue/extract, rate limiter, partial-safe writes | e2e test against a local fake-source fixture server (golden HTTP) |
+| **M2** | human gate + webhooks + screenshots; keyring creds; scheduler + alerts (new/expiring offers via webhook) | manual: SMS-2FA source completes via phone in <2 min |
+| **M3** | community configs repo seeds (sanitized per CONTRIBUTING); docs site; screenshots/GIF | 3 sources green on the maintainer's cards |
 | **M4** | PWA offline mode, share-to-hound (iOS share a vendor URL ⇒ instant best-card), Docker image | store-counter usability dogfood |
 
 ## 10. Name

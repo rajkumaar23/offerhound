@@ -15,7 +15,7 @@ import (
 
 // MapOffers converts a JSON document (raw bytes) into normalized offers
 // using the extract spec. cardLabel is stamped on every offer.
-func MapOffers(bankID, cardLabel string, doc []byte, ex *config.Extract, scrapedAt time.Time) ([]offer.Offer, error) {
+func MapOffers(sourceID, cardLabel string, doc []byte, ex *config.Extract, scrapedAt time.Time) ([]offer.Offer, error) {
 	if ex == nil || ex.Items == "" {
 		return nil, fmt.Errorf("extract: items path required")
 	}
@@ -76,6 +76,13 @@ func MapOffers(bankID, cardLabel string, doc []byte, ex *config.Extract, scraped
 				} else {
 					s = ""
 				}
+			case "coords":
+				// {lat,lng} object -> "47.6139, -122.3212" (branch location).
+				if v.Get("lat").Exists() && v.Get("lng").Exists() {
+					s = fmt.Sprintf("%.4f, %.4f", v.Get("lat").Float(), v.Get("lng").Float())
+				} else {
+					s = ""
+				}
 			case "":
 				// collapse newlines from button labels ("Spend $20,\n earn 500 miles")
 				s = strings.Join(strings.Fields(s), " ")
@@ -86,15 +93,29 @@ func MapOffers(bankID, cardLabel string, doc []byte, ex *config.Extract, scraped
 		}
 		merchant, ok := get("merchant")
 		if !ok || merchant == "" {
-			return true // skip malformed items silently; banks add junk entries
+			return true // skip malformed items silently; sources add junk entries
 		}
 		reward, _ := get("rewardText")
 		title, hasTitle := get("title")
 		if !hasTitle {
 			title = reward
 		}
+		extraID := ""
+		if ex.IDExtra != nil {
+			fm := *ex.IDExtra
+			switch {
+			case fm.Const != "":
+				extraID = fm.Const
+			case fm.Path != "":
+				p := cleanPath(fm.Path)
+				if fm.First {
+					p += ".0"
+				}
+				extraID = item.Get(p).String()
+			}
+		}
 		o := offer.Offer{
-			Bank:      bankID,
+			Source:    sourceID,
 			CardLabel: cardLabel,
 			Merchant:  truncate(merchant, 120),
 			Title:     truncate(title, 200),
@@ -112,11 +133,11 @@ func MapOffers(bankID, cardLabel string, doc []byte, ex *config.Extract, scraped
 				o.ExpiryDate = ""
 			}
 		}
-		o.Source = mustGet(get, "source")
+		o.Origin = mustGet(get, "origin")
 		o.DetailURL = mustGet(get, "detailUrl")
 		o.SourceID = mustGet(get, "sourceId") // raw issuer id for detail URL templating
 		o.RewardValue = parseRewardValue(o.RewardText)
-		o.ID = OfferID(o)
+		o.ID = OfferIDWith(o, extraID)
 		out = append(out, o)
 		return true
 	})
@@ -124,10 +145,14 @@ func MapOffers(bankID, cardLabel string, doc []byte, ex *config.Extract, scraped
 }
 
 // OfferID derives a stable id from the business key.
-func OfferID(o offer.Offer) string {
-	key := strings.ToLower(fmt.Sprintf("%s|%s|%s|%s", o.Bank, o.CardLabel, o.Merchant, o.RewardText))
+func OfferID(o offer.Offer) string { return OfferIDWith(o, "") }
+
+// OfferIDWith appends extra to the dedupe key (see Extract.IDExtra): the
+// same merchant+reward at different locations stays two offers.
+func OfferIDWith(o offer.Offer, extra string) string {
+	key := strings.ToLower(fmt.Sprintf("%s|%s|%s|%s|%s", o.Source, o.CardLabel, o.Merchant, o.RewardText, extra))
 	seed := sha1.Sum([]byte(key))
-	return fmt.Sprintf("%s-%x", o.Bank, seed[:10])
+	return fmt.Sprintf("%s-%x", o.Source, seed[:10])
 }
 
 var (

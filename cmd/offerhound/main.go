@@ -36,7 +36,7 @@ func main() {
 	home, _ := os.UserHomeDir()
 	defDir := filepath.Join(home, ".offerhound")
 	root.PersistentFlags().StringVar(&flagConfigs, "configs", filepath.Join(defDir, "configs"),
-		"directory of bank YAML configs")
+		"directory of source YAML configs")
 	root.PersistentFlags().StringVar(&flagDB, "db", filepath.Join(defDir, "offerhound.db"),
 		"SQLite database path (local mode)")
 	root.PersistentFlags().StringVar(&flagServer, "server", "",
@@ -75,7 +75,7 @@ func cmdInit() *cobra.Command {
 				}
 			}
 			fmt.Printf("data dir:  %s\nconfigs:   %s\ntoken:     %s (also used as --token for workers)\n\n"+
-				"Next: drop bank YAML files into the configs dir (start from docs/examples/ in the repo)\n",
+				"Next: drop source YAML files into the configs dir (start from docs/examples/ in the repo)\n",
 				filepath.Dir(flagDB), flagConfigs, token)
 			return nil
 		},
@@ -85,7 +85,7 @@ func cmdInit() *cobra.Command {
 func cmdVerify() *cobra.Command {
 	return &cobra.Command{
 		Use:   "verify [file.yaml|dir ...]",
-		Short: "Validate bank configs (CI gate for the configs repo)",
+		Short: "Validate source configs (CI gate for the configs repo)",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			fail := false
@@ -96,14 +96,14 @@ func cmdVerify() *cobra.Command {
 					fail = true
 					continue
 				}
-				var banks map[string]*config.Bank
+				var sources map[string]*config.Source
 				if info.IsDir() {
-					banks, err = config.LoadDir(a)
+					sources, err = config.LoadDir(a)
 				} else {
 					b, e := config.Load(a)
-					banks = map[string]*config.Bank{}
+					sources = map[string]*config.Source{}
 					if b != nil {
-						banks[b.ID] = b
+						sources[b.ID] = b
 					}
 					err = e
 				}
@@ -112,13 +112,13 @@ func cmdVerify() *cobra.Command {
 					fail = true
 					continue
 				}
-				ids := make([]string, 0, len(banks))
-				for id := range banks {
+				ids := make([]string, 0, len(sources))
+				for id := range sources {
 					ids = append(ids, id)
 				}
 				sort.Strings(ids)
 				for _, id := range ids {
-					fmt.Printf("ok   %s (%d offer steps)\n", id, len(banks[id].Offers))
+					fmt.Printf("ok   %s (%d offer steps)\n", id, len(sources[id].Offers))
 				}
 			}
 			if fail {
@@ -136,19 +136,19 @@ func apiToken() string {
 	return os.Getenv("OFFERHOUND_TOKEN") // resolved lazily: never a flag default, never in --help
 }
 
-func loadBanks() (map[string]*config.Bank, error) {
-	banks, err := config.LoadDir(flagConfigs)
+func loadSources() (map[string]*config.Source, error) {
+	sources, err := config.LoadDir(flagConfigs)
 	if err != nil {
 		return nil, err
 	}
-	if len(banks) == 0 {
-		return nil, fmt.Errorf("no bank configs found in %s", flagConfigs)
+	if len(sources) == 0 {
+		return nil, fmt.Errorf("no source configs found in %s", flagConfigs)
 	}
-	return banks, nil
+	return sources, nil
 }
 
-// syncBank runs one bank and stores/ingests results.
-func syncBank(ctx context.Context, b *config.Bank, worker string, verbose bool) error {
+// syncSource runs one source and stores/ingests results.
+func syncSource(ctx context.Context, b *config.Source, worker string, verbose bool) error {
 	st, err := store.Open(flagDB)
 	if err != nil {
 		return err
@@ -175,11 +175,11 @@ func syncBank(ctx context.Context, b *config.Bank, worker string, verbose bool) 
 		gate = engine.StdinGate{}
 	}
 
-	r := &engine.Runner{Bank: b, Browser: br, Log: os.Stderr, Gate: gate}
+	r := &engine.Runner{Source: b, Browser: br, Log: os.Stderr, Gate: gate}
 	res := r.Run(ctx)
 
 	if res.Err != nil {
-		st.SetBankStatus(flagUser, b.ID, "error", res.Err.Error())
+		st.SetSourceStatus(flagUser, b.ID, "error", res.Err.Error())
 		return res.Err
 	}
 	note := fmt.Sprintf("collected %d offers", len(res.Offers))
@@ -202,7 +202,7 @@ func syncBank(ctx context.Context, b *config.Bank, worker string, verbose bool) 
 	}
 	if flagServer != "" {
 		if err := client.Ingest(ctx, engine.IngestReq{
-			User: flagUser, Bank: b.ID, Worker: worker, Complete: res.Complete, Note: note,
+			User: flagUser, Source: b.ID, Bank: b.ID, Worker: worker, Complete: res.Complete, Note: note,
 			Cards: res.Cards, Offers: res.Offers,
 		}); err != nil {
 			return fmt.Errorf("push to server: %w", err)
@@ -230,10 +230,10 @@ func syncBank(ctx context.Context, b *config.Bank, worker string, verbose bool) 
 
 func cmdSync() *cobra.Command {
 	return &cobra.Command{
-		Use:   "sync [bank ...]",
-		Short: "Run bank flows and collect offers",
+		Use:   "sync [source ...]",
+		Short: "Run source flows and collect offers",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			banks, err := loadBanks()
+			sources, err := loadSources()
 			if err != nil {
 				return err
 			}
@@ -241,13 +241,13 @@ func cmdSync() *cobra.Command {
 			defer stop()
 			host, _ := os.Hostname()
 			var errs []string
-			for _, id := range argsOr(args, banks) {
-				b, ok := banks[id]
+			for _, id := range argsOr(args, sources) {
+				b, ok := sources[id]
 				if !ok {
-					errs = append(errs, fmt.Sprintf("%s: no such bank config", id))
+					errs = append(errs, fmt.Sprintf("%s: no such source config", id))
 					continue
 				}
-				if err := syncBank(ctx, b, host, true); err != nil {
+				if err := syncSource(ctx, b, host, true); err != nil {
 					errs = append(errs, fmt.Sprintf("%s: %v", id, err))
 				}
 			}
@@ -303,7 +303,7 @@ func cmdServe() *cobra.Command {
 }
 
 func cmdSearch() *cobra.Command {
-	var bank, status, channel string
+	var source, status, channel string
 	var limit int
 	cmd := &cobra.Command{
 		Use:   "search <query...>",
@@ -316,7 +316,7 @@ func cmdSearch() *cobra.Command {
 			}
 			defer st.Close()
 			res, err := st.Search(store.Query{
-				User: flagUser, Text: strings.Join(args, " "), Bank: bank, Status: status, Channel: channel, Limit: limit,
+				User: flagUser, Text: strings.Join(args, " "), Source: source, Status: status, Channel: channel, Limit: limit,
 			})
 			if err != nil {
 				return err
@@ -334,7 +334,7 @@ func cmdSearch() *cobra.Command {
 			return w.Flush()
 		},
 	}
-	cmd.Flags().StringVar(&bank, "bank", "", "filter by bank id")
+	cmd.Flags().StringVar(&source, "source", "", "filter by source id")
 	cmd.Flags().StringVar(&status, "status", "", "eligible|enrolled")
 	cmd.Flags().StringVar(&channel, "channel", "", "in-store|online")
 	cmd.Flags().IntVar(&limit, "limit", 50, "max results")
@@ -350,16 +350,16 @@ func cmdDoctor() *cobra.Command {
 		Use:   "doctor",
 		Short: "Validate this environment (browser binary, display, sandbox, server)",
 		RunE: func(_ *cobra.Command, _ []string) error {
-			banks, _ := config.LoadDir(flagConfigs)
-			var list []config.Bank
-			for _, b := range banks {
+			sources, _ := config.LoadDir(flagConfigs)
+			var list []config.Source
+			for _, b := range sources {
 				list = append(list, *b)
 			}
 			checks := engine.Preflight(engine.PreflightOpts{
-				Banks: list, Live: live, HTTPProbe: probe,
+				Sources: list, Live: live, HTTPProbe: probe,
 			})
 			if len(checks) == 0 {
-				fmt.Println("✅ environment looks good (no container, chromium found, headless-only banks)")
+				fmt.Println("✅ environment looks good (no container, chromium found, headless-only sources)")
 			}
 			for _, c := range checks {
 				icon := map[string]string{"ok": "✅", "warn": "⚠️ ", "fail": "❌"}[c.Status]
@@ -379,12 +379,12 @@ func cmdDoctor() *cobra.Command {
 	return cmd
 }
 
-func argsOr(args []string, banks map[string]*config.Bank) []string {
+func argsOr(args []string, sources map[string]*config.Source) []string {
 	if len(args) > 0 {
 		return args
 	}
-	ids := make([]string, 0, len(banks))
-	for id := range banks {
+	ids := make([]string, 0, len(sources))
+	for id := range sources {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)

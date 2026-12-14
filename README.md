@@ -6,7 +6,7 @@
 
 **Your cards sniff out their own offers.** Self-hosted credit-card offer
 aggregator for portals that deliberately hide offers behind your login
-(major issuer offer portals, …). A declarative per-bank
+(major issuer offer portals, …). A declarative per-source
 YAML DSL drives a real browser over CDP; a mobile-first web UI answers the
 only question that matters at the register or checkout:
 
@@ -19,9 +19,9 @@ offerhound serve               # phone-friendly web UI on your LAN
 offerhound doctor              # validate browser/display/sandbox before a sync
 ```
 
-- **No bank code in the binary** — banks are YAML configs,
-  so adding a bank is a PR to YAML, not Go.
-- **Headless by default, headful when a bank insists** — per-bank `browser:`
+- **No source code in the binary** — sources are YAML configs,
+  so adding a source is a PR to YAML, not Go.
+- **Headless by default, headful when a source insists** — per-source `browser:`
   config; `mode: attach` connects to your *real* browser over a CDP URL
   (the Cloudflare escape hatch).
 - **Human-in-the-loop 2FA done right** — SMS/push steps pause the run,
@@ -30,7 +30,7 @@ offerhound doctor              # validate browser/display/sandbox before a sync
 - **Read-only by construction** — the DSL validator rejects enroll/click
   steps in offer flows. Your cards' offer slots are sacred.
 - **Fine print is first-class** — "up to 7X" almost always means *some*
-  categories only. Bank sub-text lands in a `notes` field that is searchable
+  categories only. Source sub-text lands in a `notes` field that is searchable
   and pops up as a bottom sheet on every offer card — never burn points on a
   misread rate again.
 - **Local-first, multi-user by default** — SQLite store with per-wallet
@@ -52,7 +52,7 @@ offerhound serve --listen 0.0.0.0:8090   # token printed once
 offerhound serve --no-remote-icons       # keep browser pings off the icon CDN
 ```
 
-Bring your own bank configs: drop YAML files into `~/.offerhound/configs`
+Bring your own source configs: drop YAML files into `~/.offerhound/configs`
 (start from [docs/examples](docs/examples/)).
 
 Requires Google Chrome / Chromium on the host (or a CDP-reachable browser for
@@ -77,35 +77,35 @@ docker run --rm -v ~/.offerhound:/data \
 
 **Headful automation in a container is guarded, not guessed.** `offerhound
 doctor` (wired in as the container `HEALTHCHECK`) validates the environment
-before anything bank-facing runs:
+before anything source-facing runs:
 
 | Capability | In the container | Notes |
 | --- | --- | --- |
 | Headless Chromium | ✅ works | ships `--no-sandbox,--disable-dev-shm-usage` (override via `OFFERHOUND_BROWSER_FLAGS`) |
-| Headful Chromium | ⚠️ needs X | run under `xvfb-run -a` (Xvfb is bundled), or flip the bank to `headless: true` |
+| Headful Chromium | ⚠️ needs X | run under `xvfb-run -a` (Xvfb is bundled), or flip the source to `headless: true` |
 | `mode: attach` | ✅ works | point `cdpUrl` at any CDP-reachable browser |
 | serve / UI | ✅ default CMD | `HEALTHCHECK` probes `/api/users` + browser sanity |
 
-A bank config asking for `headless: false` without a display fails fast with
+A source config asking for `headless: false` without a display fails fast with
 that exact advice — never a chromium stack trace. Pin versions with
 `ghcr.io/rajkumaar23/offerhound:0.1.0` (multi-arch: amd64, arm64).
 
 ## Docs
 
 - [Design](docs/DESIGN.md) — architecture, DSL spec, 2FA flow, roadmap
-- [Example bank configs](docs/examples/)
+- [Example source configs](docs/examples/)
 
 ## Status
 
 v0.1 — DSL engine, store, CLI and mobile web UI are working and covered by
 tests (`go test ./...`). Everything under `docs/examples/` is **synthetic**:
-working per-bank configs are personal artifacts and stay private; community
+working per-source configs are personal artifacts and stay private; community
 configs go through sanitization review before merging (see [CONTRIBUTING](CONTRIBUTING.md)).
 
 ## Why not Plaid/aggregators?
 
 Card *offers* are targeted marketing surfaces: unique per user, login-only,
-and not exposed by any public API (verified per-bank — see
+and not exposed by any public API (verified per-source — see
 [DESIGN.md §1](docs/DESIGN.md)). The only honest source is your own session,
 so offerhound automates exactly that, politely.
 

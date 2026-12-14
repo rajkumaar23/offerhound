@@ -63,7 +63,7 @@ func TestProbeHasPath(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			r := &Runner{
-				Bank: &config.Bank{
+				Source: &config.Source{
 					ID:      "t",
 					BaseURL: "https://example.test",
 					Login: &config.Login{Probe: &config.Probe{

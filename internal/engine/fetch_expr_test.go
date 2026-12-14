@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// TestFetchExpression pins the generated RequestInit: bank pages wrap
+// TestFetchExpression pins the generated RequestInit: source pages wrap
 // window.fetch (a RUM vendor wraps it on one major issuer portal) and their validation
 // throws TypeError on null headers. A rebase once silently reverted the
 // "{}"-not-null fix; unit tests saw nothing because the fake ignored the

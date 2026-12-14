@@ -87,9 +87,9 @@ func FindBrowser() (string, bool) {
 
 // PreflightOpts configures the doctor run.
 type PreflightOpts struct {
-	Banks     []config.Bank // loaded configs (may be empty)
-	Live      bool          // actually launch Chromium (slower, thorough)
-	HTTPProbe string        // optional URL that must answer 200 (serve healthcheck)
+	Sources   []config.Source // loaded configs (may be empty)
+	Live      bool            // actually launch Chromium (slower, thorough)
+	HTTPProbe string          // optional URL that must answer 200 (serve healthcheck)
 }
 
 // Preflight runs every environment check. Failures are advisory except
@@ -126,12 +126,12 @@ func Preflight(o PreflightOpts) []Check {
 		}
 	}
 
-	// headful feasibility per bank that asks for it
+	// headful feasibility per source that asks for it
 	if _, missing := displayMissing(); missing {
-		for _, b := range o.Banks {
+		for _, b := range o.Sources {
 			if b.Browser.Mode == "launch" && b.Browser.Headless != nil && !*b.Browser.Headless {
 				checks = append(checks, fail("display:"+b.ID,
-					"bank wants a visible browser but no X/Wayland display",
+					"source wants a visible browser but no X/Wayland display",
 					"run headless, use xvfb-run (containers/CI), or mode: attach to a real browser"))
 			}
 		}

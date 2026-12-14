@@ -17,7 +17,7 @@ type Gate interface {
 	// Ask blocks until a human answers, the timeout fires, or ctx cancels.
 	// Only the config-authored prompt string is relayed — never page
 	// content, which could carry account PII.
-	Ask(ctx context.Context, bank, prompt string, timeout time.Duration) (string, error)
+	Ask(ctx context.Context, source, prompt string, timeout time.Duration) (string, error)
 }
 
 // StoreGate blocks on a store-backed human request (local single-machine
@@ -27,11 +27,11 @@ type StoreGate struct {
 	User  string
 }
 
-func (g *StoreGate) Ask(ctx context.Context, bank, prompt string, timeout time.Duration) (string, error) {
+func (g *StoreGate) Ask(ctx context.Context, source, prompt string, timeout time.Duration) (string, error) {
 	if g.Store == nil {
 		return "", fmt.Errorf("gate: no store context")
 	}
-	id, err := g.Store.AskHuman(g.User, bank, prompt)
+	id, err := g.Store.AskHuman(g.User, source, prompt)
 	if err != nil {
 		return "", err
 	}

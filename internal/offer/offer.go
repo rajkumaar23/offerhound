@@ -10,10 +10,11 @@ const (
 	Enrolled Status = "enrolled" // already added to card
 )
 
-// Offer is a normalized, bank-agnostic card offer.
+// Offer is a normalized, source-agnostic card offer.
 type Offer struct {
 	ID          string    `json:"id"`
-	Bank        string    `json:"bank"`
+	Source      string    `json:"source"`         // source key (issuer / program id)
+	Bank        string    `json:"bank,omitempty"` // DEPRECATED alias of Source (one release; old UIs read it)
 	CardLabel   string    `json:"cardLabel"`
 	Merchant    string    `json:"merchant"`
 	Title       string    `json:"title"`
@@ -26,7 +27,7 @@ type Offer struct {
 	TermsURL    string    `json:"termsUrl,omitempty"`
 	SourceID    string    `json:"sourceId,omitempty"`   // raw issuer id (from extract field "sourceId"); used to build detail URLs
 	ExpiryDate  string    `json:"expiryDate,omitempty"` // YYYY-MM-DD
-	Source      string    `json:"source,omitempty"`
+	Origin      string    `json:"origin,omitempty"`     // offer-level origin label within the source (was "source" before the rename)
 	DetailURL   string    `json:"detailUrl,omitempty"`
 	ScrapedAt   time.Time `json:"scrapedAt"`
 }

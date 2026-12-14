@@ -1,5 +1,5 @@
 // Package store is the SQLite persistence layer: per-user wallets of
-// banks, offers, and human (2FA) prompts. It is a dumb store — clients
+// sources, offers, and human (2FA) prompts. It is a dumb store — clients
 // push whenever they want (cron, manual, CI); there is no server-side
 // scheduler, job queue, or run bookkeeping.
 //
@@ -7,7 +7,7 @@
 // for single-user installs). It is a convenience scoping key, NOT a
 // security boundary — reads are open by design (aggregated offer lists are
 // not private info), writes are gated by a token hash at the HTTP layer.
-// No bank page screenshots or other potentially PII-bearing artifacts are
+// No source page screenshots or other potentially PII-bearing artifacts are
 // ever captured or stored.
 package store
 
@@ -66,7 +66,7 @@ func Open(path string) (*Store, error) {
 func (s *Store) Close() error { return s.db.Close() }
 
 const schema = `
-CREATE TABLE IF NOT EXISTS banks (
+CREATE TABLE IF NOT EXISTS sources (
   user       TEXT NOT NULL DEFAULT 'default',
   key        TEXT NOT NULL,
   name       TEXT NOT NULL,
@@ -79,7 +79,7 @@ CREATE TABLE IF NOT EXISTS banks (
 CREATE TABLE IF NOT EXISTS offers (
   user        TEXT NOT NULL DEFAULT 'default',
   id          TEXT NOT NULL,
-  bank        TEXT NOT NULL,
+  source        TEXT NOT NULL,
   card_label  TEXT NOT NULL DEFAULT '',
   merchant    TEXT NOT NULL,
   title       TEXT NOT NULL DEFAULT '',
@@ -91,17 +91,17 @@ CREATE TABLE IF NOT EXISTS offers (
   notes       TEXT NOT NULL DEFAULT '',
   terms_url   TEXT NOT NULL DEFAULT '',
   expiry_date TEXT NOT NULL DEFAULT '',
-  source      TEXT NOT NULL DEFAULT '',
+  origin      TEXT NOT NULL DEFAULT '',
   detail_url  TEXT NOT NULL DEFAULT '',
   scraped_at  TEXT NOT NULL,
-  PRIMARY KEY (user, bank, id),
-  FOREIGN KEY (user, bank) REFERENCES banks(user, key) ON DELETE CASCADE
+  PRIMARY KEY (user, source, id),
+  FOREIGN KEY (user, source) REFERENCES sources(user, key) ON DELETE CASCADE
 );
-CREATE INDEX IF NOT EXISTS idx_offers_lookup ON offers(user, bank, merchant);
+CREATE INDEX IF NOT EXISTS idx_offers_lookup ON offers(user, source, merchant);
 CREATE TABLE IF NOT EXISTS human_requests (
   id        INTEGER PRIMARY KEY AUTOINCREMENT,
   user      TEXT NOT NULL DEFAULT 'default',
-  bank      TEXT NOT NULL,
+  source      TEXT NOT NULL,
   prompt    TEXT NOT NULL,
   state     TEXT NOT NULL DEFAULT 'pending', -- pending|answered|expired
   answer    TEXT NOT NULL DEFAULT '',
@@ -113,19 +113,31 @@ CREATE TABLE IF NOT EXISTS human_requests (
 // migrate creates the schema, upgrading older databases in place. Earlier
 // revisions carried per-user-less tables plus runs/jobs queues and a
 // screenshot column; all of that legacy state is dropped — the server
-// keeps no scheduler or page artifacts.
+// keeps no scheduler or page artifacts. The v3->v4 step renames the
+// bank vocabulary to source (banks->sources tables, offers.bank->source,
+// the old offers.source label column -> origin) via guarded ALTERs, so
+// every step is idempotent and safe to re-run.
 func (s *Store) migrate() error {
-	var cols int
-	if err := s.db.QueryRow(`SELECT count(*) FROM pragma_table_info('banks') WHERE name='user'`).Scan(&cols); err != nil {
+	banksExists, err := s.tableExists("banks")
+	if err != nil {
 		return err
 	}
-	var tables int
-	if err := s.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name='offers'`).Scan(&tables); err != nil {
+	offersExists, err := s.tableExists("offers")
+	if err != nil {
 		return err
 	}
-	if tables > 0 && cols == 0 {
-		// v1 (no user column) -> v3: rebuild the core tables.
-		return s.rebuildV1()
+	if offersExists && banksExists {
+		userCol, err := s.columnExists("banks", "user")
+		if err != nil {
+			return err
+		}
+		if !userCol {
+			// v1 (no user column) -> current: rebuild the core tables.
+			return s.rebuildV1()
+		}
+		if err := s.v3ToV4(); err != nil {
+			return err
+		}
 	}
 	if _, err := s.db.Exec(schema); err != nil {
 		return err
@@ -140,7 +152,7 @@ func (s *Store) migrate() error {
 		return err
 	}
 	if hrRunID == 0 {
-		return nil // already v3
+		return nil // already current
 	}
 	// v2 -> v3: rebuild human_requests without run_id/screenshot.
 	tx, err := s.db.Begin()
@@ -154,8 +166,8 @@ func (s *Store) migrate() error {
 	if _, err := tx.Exec(schema); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT INTO human_requests(id,user,bank,prompt,state,answer,created,responded)
-		SELECT id,user,bank,prompt,state,answer,created,responded FROM human_requests_v2`); err != nil {
+	if _, err := tx.Exec(`INSERT INTO human_requests(id,user,source,prompt,state,answer,created,responded)
+		SELECT id,user,source,prompt,state,answer,created,responded FROM human_requests_v2`); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(`DROP TABLE human_requests_v2`); err != nil {
@@ -164,12 +176,87 @@ func (s *Store) migrate() error {
 	return tx.Commit()
 }
 
+// v3ToV4 renames the bank vocabulary to source. Column renames keep data;
+// SQLite rewrites dependent index and FK references. Guards make it a
+// no-op on already-migrated (or fresh) databases.
+func (s *Store) v3ToV4() error {
+	offersHasSource, err := s.columnExists("offers", "source")
+	if err != nil {
+		return err
+	}
+	offersHasOrigin, err := s.columnExists("offers", "origin")
+	if err != nil {
+		return err
+	}
+	offersHasBank, err := s.columnExists("offers", "bank")
+	if err != nil {
+		return err
+	}
+	hrHasBank, err := s.columnExists("human_requests", "bank")
+	if err != nil {
+		return err
+	}
+	hrHasSource, err := s.columnExists("human_requests", "source")
+	if err != nil {
+		return err
+	}
+	sourcesExists, err := s.tableExists("sources")
+	if err != nil {
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// offers: move the label column out of the way FIRST, then the key.
+	if offersHasSource && !offersHasOrigin {
+		if _, err := tx.Exec(`ALTER TABLE offers RENAME COLUMN source TO origin`); err != nil {
+			return fmt.Errorf("rename offers.source: %w", err)
+		}
+		offersHasSource = false // the name is free for the key column now
+	}
+	if offersHasBank && !offersHasSource {
+		if _, err := tx.Exec(`ALTER TABLE offers RENAME COLUMN bank TO source`); err != nil {
+			return fmt.Errorf("rename offers.bank: %w", err)
+		}
+	}
+	if !sourcesExists {
+		if _, err := tx.Exec(`ALTER TABLE banks RENAME TO sources`); err != nil {
+			return fmt.Errorf("rename banks: %w", err)
+		}
+	}
+	if hrHasBank && !hrHasSource {
+		if _, err := tx.Exec(`ALTER TABLE human_requests RENAME COLUMN bank TO source`); err != nil {
+			return fmt.Errorf("rename human_requests.bank: %w", err)
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Store) tableExists(name string) (bool, error) {
+	var n int
+	if err := s.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?`, name).Scan(&n); err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
+func (s *Store) columnExists(table, col string) (bool, error) {
+	var n int
+	if err := s.db.QueryRow(`SELECT count(*) FROM pragma_table_info(?) WHERE name=?`, table, col).Scan(&n); err != nil {
+		return false, err
+	}
+	return n > 0, nil
+}
+
 func (s *Store) rebuildV1() error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	// v1 databases still carry the OLD table names — keep them here.
 	for _, t := range []string{"offers", "banks", "human_requests"} {
 		if _, err := tx.Exec(`ALTER TABLE ` + t + ` RENAME TO ` + t + `_v1`); err != nil {
 			return fmt.Errorf("rename %s: %w", t, err)
@@ -178,14 +265,16 @@ func (s *Store) rebuildV1() error {
 	if _, err := tx.Exec(schema); err != nil {
 		return err
 	}
+	// Copy maps OLD v1 column names (bank, source-label) onto the new
+	// schema (source key, origin label).
 	copies := []string{
-		`INSERT INTO banks(user,key,name,status,last_sync,note,cards_json)
+		`INSERT INTO sources(user,key,name,status,last_sync,note,cards_json)
 		 SELECT 'default',key,name,status,last_sync,note,cards_json FROM banks_v1`,
-		`INSERT INTO offers(user,id,bank,card_label,merchant,title,description,reward_text,
-			reward_value,channel,status,notes,terms_url,expiry_date,source,detail_url,scraped_at)
+		`INSERT INTO offers(user,id,source,card_label,merchant,title,description,reward_text,
+			reward_value,channel,status,notes,terms_url,expiry_date,origin,detail_url,scraped_at)
 		 SELECT 'default',id,bank,card_label,merchant,title,description,reward_text,
 			reward_value,channel,status,notes,terms_url,expiry_date,source,detail_url,scraped_at FROM offers_v1`,
-		`INSERT INTO human_requests(id,user,bank,prompt,state,answer,created,responded)
+		`INSERT INTO human_requests(id,user,source,prompt,state,answer,created,responded)
 		 SELECT id,'default',bank,prompt,state,answer,created,responded FROM human_requests_v1`,
 	}
 	for _, q := range copies {
@@ -215,16 +304,16 @@ func userSafe(u string) string {
 	return u
 }
 
-// EnsureBank upserts the bank row metadata for a user's wallet.
-func (s *Store) EnsureBank(user, key, name string) error {
-	_, err := s.db.Exec(`INSERT INTO banks(user,key,name) VALUES(?,?,?)
+// EnsureSource upserts the source row metadata for a user's wallet.
+func (s *Store) EnsureSource(user, key, name string) error {
+	_, err := s.db.Exec(`INSERT INTO sources(user,key,name) VALUES(?,?,?)
 		ON CONFLICT(user,key) DO UPDATE SET name=excluded.name`, userSafe(user), key, name)
 	return err
 }
 
-// Users lists every wallet that has banks registered (UI dropdown).
+// Users lists every wallet that has sources registered (UI dropdown).
 func (s *Store) Users() ([]string, error) {
-	rows, err := s.db.Query(`SELECT DISTINCT user FROM banks ORDER BY user`)
+	rows, err := s.db.Query(`SELECT DISTINCT user FROM sources ORDER BY user`)
 	if err != nil {
 		return nil, err
 	}
@@ -240,11 +329,11 @@ func (s *Store) Users() ([]string, error) {
 	return out, rows.Err()
 }
 
-// Ingest merges a bank's offers into one user's wallet atomically. A
-// complete sync replaces the bank's offers; a partial sync upserts what it
-// collected and marks the bank stale without touching untouched rows. An
+// Ingest merges a source's offers into one user's wallet atomically. A
+// complete sync replaces the source's offers; a partial sync upserts what it
+// collected and marks the source stale without touching untouched rows. An
 // empty payload is always rejected — last-good data is sacred.
-func (s *Store) Ingest(user, bank string, cards []offer.Card, offers []offer.Offer, complete bool, note string) error {
+func (s *Store) Ingest(user, source string, cards []offer.Card, offers []offer.Offer, complete bool, note string) error {
 	user = userSafe(user)
 	if len(offers) == 0 {
 		return ErrPartialRejected
@@ -254,14 +343,14 @@ func (s *Store) Ingest(user, bank string, cards []offer.Card, offers []offer.Off
 		return err
 	}
 	defer tx.Rollback()
-	// An unknown bank registers itself (name later refined by EnsureBank
+	// An unknown source registers itself (name later refined by EnsureSource
 	// from the config) so ingest can never die on a cold database.
-	if _, err := tx.Exec(`INSERT INTO banks(user,key,name) VALUES(?,?,?)
-		ON CONFLICT(user,key) DO NOTHING`, user, bank, bank); err != nil {
+	if _, err := tx.Exec(`INSERT INTO sources(user,key,name) VALUES(?,?,?)
+		ON CONFLICT(user,key) DO NOTHING`, user, source, source); err != nil {
 		return err
 	}
 	if complete {
-		if _, err := tx.Exec(`DELETE FROM offers WHERE user=? AND bank=?`, user, bank); err != nil {
+		if _, err := tx.Exec(`DELETE FROM offers WHERE user=? AND source=?`, user, source); err != nil {
 			return err
 		}
 	}
@@ -271,40 +360,40 @@ func (s *Store) Ingest(user, bank string, cards []offer.Card, offers []offer.Off
 		status = "stale" // partial: some rows may predate this run
 	}
 	if len(cards) > 0 {
-		if _, err := tx.Exec(`UPDATE banks SET status=?, last_sync=?, note=?, cards_json=?
-			WHERE user=? AND key=?`, status, now(), note, string(cardsJSON), user, bank); err != nil {
+		if _, err := tx.Exec(`UPDATE sources SET status=?, last_sync=?, note=?, cards_json=?
+			WHERE user=? AND key=?`, status, now(), note, string(cardsJSON), user, source); err != nil {
 			return err
 		}
-	} else if _, err := tx.Exec(`UPDATE banks SET status=?, last_sync=?, note=?
-		WHERE user=? AND key=?`, status, now(), note, user, bank); err != nil {
+	} else if _, err := tx.Exec(`UPDATE sources SET status=?, last_sync=?, note=?
+		WHERE user=? AND key=?`, status, now(), note, user, source); err != nil {
 		return err
 	}
-	stmt, err := tx.Prepare(`INSERT OR REPLACE INTO offers(user,id,bank,card_label,merchant,title,description,
-		reward_text,reward_value,channel,status,notes,terms_url,expiry_date,source,detail_url,scraped_at)
+	stmt, err := tx.Prepare(`INSERT OR REPLACE INTO offers(user,id,source,card_label,merchant,title,description,
+		reward_text,reward_value,channel,status,notes,terms_url,expiry_date,origin,detail_url,scraped_at)
 		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
 	defer stmt.Close()
 	for _, o := range offers {
-		if _, err := stmt.Exec(user, o.ID, bank, o.CardLabel, o.Merchant, o.Title, o.Description,
+		if _, err := stmt.Exec(user, o.ID, source, o.CardLabel, o.Merchant, o.Title, o.Description,
 			o.RewardText, o.RewardValue, o.Channel, string(o.Status), o.Notes, o.TermsURL,
-			o.ExpiryDate, o.Source, o.DetailURL, o.ScrapedAt.UTC().Format(time.RFC3339)); err != nil {
+			o.ExpiryDate, o.Origin, o.DetailURL, o.ScrapedAt.UTC().Format(time.RFC3339)); err != nil {
 			return fmt.Errorf("insert offer %s: %w", o.ID, err)
 		}
 	}
 	return tx.Commit()
 }
 
-// SetBankStatus records client-reported outcomes (errors, needs_you).
-func (s *Store) SetBankStatus(user, bank, status, note string) error {
-	_, err := s.db.Exec(`UPDATE banks SET status=?, note=? WHERE user=? AND key=?`,
-		status, note, userSafe(user), bank)
+// SetSourceStatus records client-reported outcomes (errors, needs_you).
+func (s *Store) SetSourceStatus(user, source, status, note string) error {
+	_, err := s.db.Exec(`UPDATE sources SET status=?, note=? WHERE user=? AND key=?`,
+		status, note, userSafe(user), source)
 	return err
 }
 
-// BankRow is a bank plus its card metadata.
-type BankRow struct {
+// SourceRow is a source plus its card metadata.
+type SourceRow struct {
 	User     string       `json:"user"`
 	Key      string       `json:"key"`
 	Name     string       `json:"name"`
@@ -314,17 +403,17 @@ type BankRow struct {
 	Cards    []offer.Card `json:"cards"`
 }
 
-// Banks lists one wallet's banks.
-func (s *Store) Banks(user string) ([]BankRow, error) {
+// Sources lists one wallet's sources.
+func (s *Store) Sources(user string) ([]SourceRow, error) {
 	rows, err := s.db.Query(`SELECT user,key,name,status,COALESCE(last_sync,''),note,cards_json
-		FROM banks WHERE user=? ORDER BY name`, userSafe(user))
+		FROM sources WHERE user=? ORDER BY name`, userSafe(user))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []BankRow
+	var out []SourceRow
 	for rows.Next() {
-		var b BankRow
+		var b SourceRow
 		var cardsJSON string
 		if err := rows.Scan(&b.User, &b.Key, &b.Name, &b.Status, &b.LastSync, &b.Note, &cardsJSON); err != nil {
 			return nil, err
@@ -339,7 +428,7 @@ func (s *Store) Banks(user string) ([]BankRow, error) {
 type Query struct {
 	User    string
 	Text    string
-	Bank    string
+	Source  string
 	Status  string
 	Channel string // "" any, "in-store", "online"
 	Limit   int
@@ -355,9 +444,9 @@ func (s *Store) Search(q Query) ([]offer.Offer, error) {
 		conds = append(conds, `(lower(merchant) LIKE ? OR lower(title) LIKE ? OR lower(description) LIKE ? OR lower(notes) LIKE ?)`)
 		args = append(args, like, like, like, like)
 	}
-	if q.Bank != "" {
-		conds = append(conds, `bank = ?`)
-		args = append(args, q.Bank)
+	if q.Source != "" {
+		conds = append(conds, `source = ?`)
+		args = append(args, q.Source)
 	}
 	if q.Status != "" {
 		conds = append(conds, `status = ?`)
@@ -373,8 +462,8 @@ func (s *Store) Search(q Query) ([]offer.Offer, error) {
 	if limit <= 0 || limit > 5000 {
 		limit = 200
 	}
-	rows, err := s.db.Query(`SELECT id,bank,card_label,merchant,title,description,reward_text,reward_value,
-		channel,status,notes,terms_url,expiry_date,source,detail_url,scraped_at
+	rows, err := s.db.Query(`SELECT id,source,card_label,merchant,title,description,reward_text,reward_value,
+		channel,status,notes,terms_url,expiry_date,origin,detail_url,scraped_at
 		FROM offers `+where+` ORDER BY
 		CASE WHEN status='enrolled' THEN 0 ELSE 1 END,
 		CASE WHEN expiry_date != '' AND date(expiry_date) < date('now') THEN 1 ELSE 0 END,
@@ -389,9 +478,9 @@ func (s *Store) Search(q Query) ([]offer.Offer, error) {
 		var o offer.Offer
 		var rv sql.NullFloat64
 		var scrapedAt string
-		if err := rows.Scan(&o.ID, &o.Bank, &o.CardLabel, &o.Merchant, &o.Title, &o.Description,
+		if err := rows.Scan(&o.ID, &o.Source, &o.CardLabel, &o.Merchant, &o.Title, &o.Description,
 			&o.RewardText, &rv, &o.Channel, &o.Status, &o.Notes, &o.TermsURL,
-			&o.ExpiryDate, &o.Source, &o.DetailURL, &scrapedAt); err != nil {
+			&o.ExpiryDate, &o.Origin, &o.DetailURL, &scrapedAt); err != nil {
 			return nil, err
 		}
 		o.RewardValue = rv.Float64
@@ -406,7 +495,7 @@ func (s *Store) Search(q Query) ([]offer.Offer, error) {
 type HumanRequest struct {
 	ID      int64  `json:"id"`
 	User    string `json:"user"`
-	Bank    string `json:"bank"`
+	Source  string `json:"source"`
 	Prompt  string `json:"prompt"`
 	State   string `json:"state"`
 	Answer  string `json:"answer"`
@@ -414,9 +503,9 @@ type HumanRequest struct {
 }
 
 // AskHuman opens a human request for one wallet.
-func (s *Store) AskHuman(user, bank, prompt string) (int64, error) {
-	res, err := s.db.Exec(`INSERT INTO human_requests(user,bank,prompt,state,created)
-		VALUES(?,?,?,'pending',?)`, userSafe(user), bank, prompt, now())
+func (s *Store) AskHuman(user, source, prompt string) (int64, error) {
+	res, err := s.db.Exec(`INSERT INTO human_requests(user,source,prompt,state,created)
+		VALUES(?,?,?,'pending',?)`, userSafe(user), source, prompt, now())
 	if err != nil {
 		return 0, err
 	}
@@ -426,7 +515,7 @@ func (s *Store) AskHuman(user, bank, prompt string) (int64, error) {
 
 // PendingHuman lists one wallet's pending human requests (UI polling).
 func (s *Store) PendingHuman(user string) ([]HumanRequest, error) {
-	rows, err := s.db.Query(`SELECT id,user,bank,prompt,state,answer,created
+	rows, err := s.db.Query(`SELECT id,user,source,prompt,state,answer,created
 		FROM human_requests WHERE state='pending' AND user=? ORDER BY id`, userSafe(user))
 	if err != nil {
 		return nil, err
@@ -435,7 +524,7 @@ func (s *Store) PendingHuman(user string) ([]HumanRequest, error) {
 	var out []HumanRequest
 	for rows.Next() {
 		var h HumanRequest
-		if err := rows.Scan(&h.ID, &h.User, &h.Bank, &h.Prompt, &h.State, &h.Answer, &h.Created); err != nil {
+		if err := rows.Scan(&h.ID, &h.User, &h.Source, &h.Prompt, &h.State, &h.Answer, &h.Created); err != nil {
 			return nil, err
 		}
 		out = append(out, h)

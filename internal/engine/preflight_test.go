@@ -62,14 +62,14 @@ func TestFindBrowserRespectsChromeBin(t *testing.T) {
 	}
 }
 
-func TestHeadfulBankWithoutDisplayFails(t *testing.T) {
+func TestHeadfulSourceWithoutDisplayFails(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("display checks are linux-only")
 	}
 	t.Setenv("DISPLAY", "")
 	t.Setenv("WAYLAND_DISPLAY", "")
 	headful := false
-	checks := Preflight(PreflightOpts{Banks: []config.Bank{
+	checks := Preflight(PreflightOpts{Sources: []config.Source{
 		{ID: "c1", Browser: config.BrowserConfig{Mode: "launch", Headless: &headful}},
 	}})
 	var saw bool
@@ -79,7 +79,7 @@ func TestHeadfulBankWithoutDisplayFails(t *testing.T) {
 		}
 	}
 	if !saw {
-		t.Fatalf("headful bank without display must fail preflight: %+v", checks)
+		t.Fatalf("headful source without display must fail preflight: %+v", checks)
 	}
 	if !PreflightFailed(checks) {
 		t.Fatal("PreflightFailed must catch it")

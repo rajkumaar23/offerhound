@@ -21,7 +21,7 @@ func TestFetchDirect(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	r := &Runner{Bank: &config.Bank{ID: "t"}}
+	r := &Runner{Source: &config.Source{ID: "t"}}
 	body, status, _, err := r.fetchDirect(context.Background(), srv.URL+"/x", map[string]string{
 		"authorization": "JWT abc",
 		"user-agent":    "TestUA/1.0",
@@ -53,8 +53,8 @@ func TestFetchExtractDirectNoBrowser(t *testing.T) {
 	defer srv.Close()
 
 	r := &Runner{
-		Bank: &config.Bank{ID: "t", BaseURL: "https://example.test"},
-		Log:  io.Discard,
+		Source: &config.Source{ID: "t", BaseURL: "https://example.test"},
+		Log:    io.Discard,
 		// Browser intentionally nil: Direct mode must not touch it.
 	}
 	f := &config.FetchAPISpec{
@@ -101,7 +101,7 @@ func TestFetchExtractDirectNon2xx(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	r := &Runner{Bank: &config.Bank{ID: "t"}, Log: io.Discard}
+	r := &Runner{Source: &config.Source{ID: "t"}, Log: io.Discard}
 	f := &config.FetchAPISpec{
 		Name:    "t",
 		URL:     srv.URL + "/dash",

@@ -33,7 +33,7 @@ import (
 	"github.com/rajkumaar23/offerhound/internal/store"
 )
 
-var bankIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+var sourceIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 //go:embed templates/* assets/*
 var static embed.FS
@@ -79,15 +79,17 @@ func (sv *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /assets/{name}", sv.serveAsset)
 	mux.HandleFunc("GET /api/users", sv.apiUsers)
 	mux.HandleFunc("GET /api/search", sv.apiSearch)
-	mux.HandleFunc("GET /api/banks", sv.apiBanks)
+	mux.HandleFunc("GET /api/sources", sv.apiSources)
+	mux.HandleFunc("GET /api/banks", sv.apiSources) // DEPRECATED alias (one release)
 	mux.HandleFunc("GET /api/human", sv.apiHumanPending)
 	// reads that carry secrets: token-gated
 	mux.HandleFunc("GET /api/human/answers", sv.authWrite(sv.apiHumanAnswers))
 	// writes: token-gated — EXCEPT the human answer post (see below)
 	mux.HandleFunc("POST /api/ingest", sv.authWrite(sv.apiIngest))
 	mux.HandleFunc("POST /api/human", sv.authWrite(sv.apiAskHuman))
-	mux.HandleFunc("POST /api/bank/status", sv.authWrite(sv.apiBankStatus))
-	mux.HandleFunc("POST /api/human/{id}/answer", sv.apiHumanAnswer) // the human has no token
+	mux.HandleFunc("POST /api/source/status", sv.authWrite(sv.apiSourceStatus))
+	mux.HandleFunc("POST /api/bank/status", sv.authWrite(sv.apiSourceStatus)) // DEPRECATED alias (one release)
+	mux.HandleFunc("POST /api/human/{id}/answer", sv.apiHumanAnswer)          // the human has no token
 	return mux
 }
 
@@ -180,10 +182,15 @@ func (sv *Server) apiUsers(w http.ResponseWriter, r *http.Request) {
 
 func (sv *Server) apiSearch(w http.ResponseWriter, r *http.Request) {
 	qs := r.URL.Query()
+	// "bank" is the deprecated parameter name (one release of compat).
+	source := qs.Get("source")
+	if source == "" {
+		source = qs.Get("bank")
+	}
 	res, err := sv.Store.Search(store.Query{
 		User:    qs.Get("user"),
 		Text:    qs.Get("q"),
-		Bank:    qs.Get("bank"),
+		Source:  source,
 		Status:  qs.Get("status"),
 		Channel: qs.Get("channel"),
 		Limit:   atoiDefault(qs.Get("limit"), 200),
@@ -195,37 +202,47 @@ func (sv *Server) apiSearch(w http.ResponseWriter, r *http.Request) {
 	if res == nil {
 		res = []offer.Offer{}
 	}
+	// DEPRECATED alias for one release: old UIs read o.bank for grouping.
+	for i := range res {
+		res[i].Bank = res[i].Source
+	}
 	jsonOut(w, res)
 }
 
-func (sv *Server) apiBanks(w http.ResponseWriter, r *http.Request) {
-	rows, err := sv.Store.Banks(r.URL.Query().Get("user"))
+func (sv *Server) apiSources(w http.ResponseWriter, r *http.Request) {
+	rows, err := sv.Store.Sources(r.URL.Query().Get("user"))
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
 	if rows == nil {
-		rows = []store.BankRow{}
+		rows = []store.SourceRow{}
 	}
 	jsonOut(w, rows)
 }
 
 // apiIngest is THE write path: a client pushes everything it collected for
-// one (user, bank) whenever it feels like it.
+// one (user, source) whenever it feels like it.
 func (sv *Server) apiIngest(w http.ResponseWriter, r *http.Request) {
 	var req engine.IngestReq
 	if !decode(w, r, &req) {
 		return
 	}
-	if req.Bank == "" || !bankIDRe.MatchString(req.Bank) {
-		http.Error(w, "bad bank id", http.StatusBadRequest)
+	// "bank" is the deprecated field name (one release of compat: old
+	// workers send only bank, new servers prefer source).
+	source := req.Source
+	if source == "" {
+		source = req.Bank
+	}
+	if source == "" || !sourceIDRe.MatchString(source) {
+		http.Error(w, "bad source id", http.StatusBadRequest)
 		return
 	}
-	if err := sv.Store.EnsureBank(req.User, req.Bank, req.Bank); err != nil {
+	if err := sv.Store.EnsureSource(req.User, source, source); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
-	err := sv.Store.Ingest(req.User, req.Bank, req.Cards, req.Offers, req.Complete, req.Note)
+	err := sv.Store.Ingest(req.User, source, req.Cards, req.Offers, req.Complete, req.Note)
 	if errors.Is(err, store.ErrPartialRejected) {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
@@ -237,18 +254,25 @@ func (sv *Server) apiIngest(w http.ResponseWriter, r *http.Request) {
 	jsonOut(w, map[string]any{"ok": true, "ingested": len(req.Offers)})
 }
 
-// apiBankStatus lets a client report outcomes (needs_you / error) next to
-// a bank without ingesting data.
-func (sv *Server) apiBankStatus(w http.ResponseWriter, r *http.Request) {
-	var body struct{ User, Bank, Status, Note string }
+// apiSourceStatus lets a client report outcomes (needs_you / error) next to
+// a source without ingesting data.
+func (sv *Server) apiSourceStatus(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		User, Source, Bank, Status, Note string
+	}
 	if !decode(w, r, &body) {
 		return
 	}
-	if !bankIDRe.MatchString(body.Bank) || body.Status == "" {
+	// "bank" is the deprecated field name (one release of compat).
+	source := body.Source
+	if source == "" {
+		source = body.Bank
+	}
+	if !sourceIDRe.MatchString(source) || body.Status == "" {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	if err := sv.Store.SetBankStatus(body.User, body.Bank, body.Status, body.Note); err != nil {
+	if err := sv.Store.SetSourceStatus(body.User, source, body.Status, body.Note); err != nil {
 		http.Error(w, err.Error(), 500)
 		return
 	}
@@ -256,22 +280,22 @@ func (sv *Server) apiBankStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 // apiAskHuman stores only the config-authored prompt string. Screenshots
-// are deliberately not accepted: bank pages can show names, partial
+// are deliberately not accepted: source pages can show names, partial
 // account numbers or balances, and no PII belongs in this database.
 func (sv *Server) apiAskHuman(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		User   string `json:"user"`
-		Bank   string `json:"bank"`
+		Source string `json:"source"`
 		Prompt string `json:"prompt"`
 	}
 	if !decode(w, r, &body) {
 		return
 	}
-	if !bankIDRe.MatchString(body.Bank) || strings.TrimSpace(body.Prompt) == "" {
+	if !sourceIDRe.MatchString(body.Source) || strings.TrimSpace(body.Prompt) == "" {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	id, err := sv.Store.AskHuman(body.User, body.Bank, body.Prompt)
+	id, err := sv.Store.AskHuman(body.User, body.Source, body.Prompt)
 	if err != nil {
 		http.Error(w, err.Error(), 500)
 		return

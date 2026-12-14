@@ -2,7 +2,7 @@
    is a dumb store: this page only reads. A wallet dropdown switches users. */
 const $ = (s) => document.querySelector(s);
 const state = {
-  q: "", channel: "", status: "", bank: "", timer: null,
+  q: "", channel: "", status: "", source: "", timer: null,
   user: localStorage.getItem("oh-user") || "default",
 };
 
@@ -59,11 +59,11 @@ function groupOffers(offers) {
   const groups = [];
   const idx = new Map();
   for (const o of offers) {
-    const k = [o.bank, o.merchant, o.title, o.rewardText, o.channel].join("\u0000");
+    const k = [o.source, o.merchant, o.title, o.rewardText, o.channel].join("\u0000");
     let g = idx.get(k);
     if (!g) {
-      g = { bank: o.bank, merchant: o.merchant, title: o.title, rewardText: o.rewardText,
-            channel: o.channel, source: o.source, description: o.description, cards: [] };
+      g = { source: o.source, merchant: o.merchant, title: o.title, rewardText: o.rewardText,
+            channel: o.channel, origin: o.origin, description: o.description, cards: [] };
       idx.set(k, g);
       groups.push(g);
     }
@@ -76,7 +76,7 @@ async function renderResults() {
   let offers = [];
   try {
     offers = await api("/api/search", {
-      q: state.q, channel: state.channel, status: state.status, bank: state.bank,
+      q: state.q, channel: state.channel, status: state.status, source: state.source,
       limit: 5000,
     });
   } catch (e) { console.error(e); }
@@ -108,7 +108,7 @@ async function renderResults() {
         <span class="tag ${allAdded ? "status-added" : "status-open"}">${
           allAdded ? "added ✓" : someAdded ? "added ✓ on " + g.cards.filter((c) => c.status === "enrolled").length + " of " + g.cards.length : "not added"}</span>
         ${g.channel ? `<span class="tag">${esc(g.channel)}</span>` : ""}
-        ${g.source ? `<span class="tag">${esc(g.source)}</span>` : ""}
+        ${g.origin ? `<span class="tag">${esc(g.origin)}</span>` : ""}
         ${expiring && dl >= 0 ? `<span class="tag expiring">${dl}d left</span>` : ""}
         ${hasNotes ? `<span class="tag has-notes">fine print ›</span>` : ""}
       </div></button>`;
@@ -129,7 +129,7 @@ function openSheet(g) {
   }).join("");
   $("#sheetBody").innerHTML = `
     <h2>${esc(g.merchant)} <span style="color:var(--accent-hi)">${esc(g.rewardText)}</span></h2>
-    <div class="sub">${esc(g.source || g.bank)}${g.channel ? " · " + esc(g.channel) : ""}</div>
+    <div class="sub">${esc(g.source)}${g.channel ? " · " + esc(g.channel) : ""}</div>
     ${g.description ? `<h3>Description</h3><div class="notes">${esc(g.description)}</div>` : ""}
     <h3>On your cards (${g.cards.length})</h3>${perCard}
     ${g.cards.map((c) => c.termsUrl).filter(Boolean).map(safeURL).filter(Boolean).length ? `<h3>Terms</h3><a href="${g.cards.map((c) => c.termsUrl).filter(Boolean).map(safeURL).filter(Boolean)[0]}" target="_blank" rel="noopener">offer terms ↗</a>` : ""}
@@ -152,19 +152,19 @@ async function renderUsers() {
   };
 }
 
-async function renderBanks() {
-  let banks = [];
-  try { banks = await api("/api/banks"); } catch (e) { return; }
-  $("#banks").innerHTML = banks.map((b) =>
+async function renderSources() {
+  let sources = [];
+  try { sources = await api("/api/sources"); } catch (e) { return; }
+  $("#sources").innerHTML = sources.map((b) =>
     `<span class="bank"><span class="dot ${esc(b.status)}"></span>${esc(b.name)}:
      ${b.lastSync ? esc(shortAgo(b.lastSync)) : "never"}</span>`).join("");
-  const chips = ["<button class='chip on' data-bank=''>All sources</button>"]
-    .concat(banks.map((b) =>
-      `<button class="chip" data-bank="${esc(b.key)}">${esc(b.name)}</button>`));
-  $("#bankChips").innerHTML = chips.join("");
-  document.querySelectorAll("[data-bank]").forEach((el) => el.addEventListener("click", () => {
-    state.bank = el.dataset.bank;
-    document.querySelectorAll("[data-bank]").forEach((x) => x.classList.toggle("on", x === el));
+  const chips = ["<button class='chip on' data-source=''>All sources</button>"]
+    .concat(sources.map((b) =>
+      `<button class="chip" data-source="${esc(b.key)}">${esc(b.name)}</button>`));
+  $("#sourceChips").innerHTML = chips.join("");
+  document.querySelectorAll("[data-source]").forEach((el) => el.addEventListener("click", () => {
+    state.source = el.dataset.source;
+    document.querySelectorAll("[data-source]").forEach((x) => x.classList.toggle("on", x === el));
     renderResults();
   }));
 }
@@ -182,7 +182,7 @@ async function pollHuman() {
     if (reqs.length) {
       const r = reqs[0];
       $("#needsyou").classList.remove("hidden");
-      $("#needsyou").innerHTML = `🖐️ <b>${esc(r.bank)}</b> needs you: ${esc(r.prompt)}
+      $("#needsyou").innerHTML = `🖐️ <b>${esc(r.source)}</b> needs you: ${esc(r.prompt)}
         <button class="chip" id="openHuman">answer</button>`;
       $("#openHuman").onclick = () => showHuman(r);
     } else {
@@ -214,7 +214,7 @@ function showHuman(r) {
 
 function renderAll() {
   renderResults();
-  renderBanks();
+  renderSources();
   pollHuman();
 }
 
@@ -239,4 +239,4 @@ $("#humanSheet").onclick = (e) => { if (e.target.id === "humanSheet") $("#humanS
 
 renderUsers().then(renderAll);
 setInterval(pollHuman, 5000);
-setInterval(renderBanks, 30000);
+setInterval(renderSources, 30000);

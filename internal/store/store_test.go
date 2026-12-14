@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
@@ -28,12 +29,12 @@ func TestOpenCreatesMissingParentDir(t *testing.T) {
 	s.Close()
 }
 
-func sampleOffers(bank string) []offer.Offer {
+func sampleOffers(source string) []offer.Offer {
 	return []offer.Offer{
-		{ID: "1", Bank: bank, CardLabel: "Venture X …1234", Merchant: "Chewy",
-			RewardText: "Up to 7X miles", Notes: "7X applies to Autoship & Subscribe only; 1X everything else",
+		{ID: "1", Source: source, CardLabel: "Premium Card …1234", Merchant: "Acme Store",
+			RewardText: "Up to 5X points", Notes: "5X applies to selected categories; 1X everything else",
 			Channel: "Online", Status: offer.Eligible, ScrapedAt: time.Now()},
-		{ID: "2", Bank: bank, CardLabel: "Venture X …1234", Merchant: "Whole Foods",
+		{ID: "2", Source: source, CardLabel: "Premium Card …1234", Merchant: "Grocer Mart",
 			RewardText: "500 miles", Channel: "In-Store", Status: offer.Enrolled,
 			ExpiryDate: "2030-01-01", ScrapedAt: time.Now()},
 	}
@@ -41,30 +42,30 @@ func sampleOffers(bank string) []offer.Offer {
 
 func TestIngestAndSearch(t *testing.T) {
 	s := newTestStore(t)
-	if err := s.Ingest("amy", "c1", []offer.Card{{Label: "Venture X …1234"}},
+	if err := s.Ingest("amy", "c1", []offer.Card{{Label: "Premium Card …1234"}},
 		sampleOffers("c1"), true, "test"); err != nil {
 		t.Fatal(err)
 	}
-	got, err := s.Search(Query{User: "amy", Text: "chewy"})
-	if err != nil || len(got) != 1 || got[0].Merchant != "Chewy" {
+	got, err := s.Search(Query{User: "amy", Text: "acme"})
+	if err != nil || len(got) != 1 || got[0].Merchant != "Acme Store" {
 		t.Fatalf("merchant search: %d %v", len(got), err)
 	}
 	// notes must be searchable — that's where the category fine print lives
-	got, err = s.Search(Query{User: "amy", Text: "Autoship"})
+	got, err = s.Search(Query{User: "amy", Text: "categories"})
 	if err != nil || len(got) != 1 {
 		t.Fatalf("notes search: %d %v", len(got), err)
 	}
 	got, _ = s.Search(Query{User: "amy", Channel: "in-store"})
-	if len(got) != 1 || got[0].Merchant != "Whole Foods" {
+	if len(got) != 1 || got[0].Merchant != "Grocer Mart" {
 		t.Fatalf("channel filter: %+v", got)
 	}
 	got, _ = s.Search(Query{User: "amy", Status: "enrolled"})
 	if len(got) != 1 {
 		t.Fatalf("status filter: %+v", got)
 	}
-	banks, _ := s.Banks("amy")
-	if len(banks) != 1 || banks[0].Status != "ok" || len(banks[0].Cards) != 1 {
-		t.Fatalf("bank health: %+v", banks[0])
+	sources, _ := s.Sources("amy")
+	if len(sources) != 1 || sources[0].Status != "ok" || len(sources[0].Cards) != 1 {
+		t.Fatalf("source health: %+v", sources[0])
 	}
 }
 
@@ -72,7 +73,7 @@ func TestWalletIsolation(t *testing.T) {
 	s := newTestStore(t)
 	s.Ingest("amy", "c1", nil, sampleOffers("c1"), true, "")
 	s.Ingest("bob", "c1", nil, []offer.Offer{
-		{ID: "9", Bank: "c1", Merchant: "Best Buy", RewardText: "$50", Status: offer.Eligible},
+		{ID: "9", Source: "c1", Merchant: "Best Buy", RewardText: "$50", Status: offer.Eligible},
 	}, true, "")
 	if got, _ := s.Search(Query{User: "amy"}); len(got) != 2 {
 		t.Fatalf("amy sees %d offers, want her own 2 only", len(got))
@@ -96,7 +97,7 @@ func TestPartialKeepsStale(t *testing.T) {
 	s.Ingest("amy", "c1", nil, sampleOffers("c1"), true, "good")
 	// a partial sync touching only one merchant must not drop the other
 	if err := s.Ingest("amy", "c1", nil, []offer.Offer{
-		{ID: "1", Bank: "c1", Merchant: "Chewy", RewardText: "8X miles", Status: offer.Eligible},
+		{ID: "1", Source: "c1", Merchant: "Acme Store", RewardText: "5X points", Status: offer.Eligible},
 	}, false, "partial"); err != nil {
 		t.Fatal(err)
 	}
@@ -105,13 +106,13 @@ func TestPartialKeepsStale(t *testing.T) {
 		t.Fatalf("stale offers dropped by partial: %d", len(all))
 	}
 	for _, o := range all {
-		if o.Merchant == "Chewy" && o.RewardText != "8X miles" {
+		if o.Merchant == "Acme Store" && o.RewardText != "5X points" {
 			t.Fatal("partial update not applied")
 		}
 	}
-	banks, _ := s.Banks("amy")
-	if len(banks) != 1 || banks[0].Status != "stale" {
-		t.Fatalf("bank should be marked stale, got %+v", banks)
+	sources, _ := s.Sources("amy")
+	if len(sources) != 1 || sources[0].Status != "stale" {
+		t.Fatalf("source should be marked stale, got %+v", sources)
 	}
 	// failed full sync after good data => rejected
 	err := s.Ingest("amy", "c1", nil, nil, true, "empty full sync")
@@ -168,11 +169,11 @@ func TestExpiringSoonSortsFirst(t *testing.T) {
 	// group). day(n) keeps the intent: soonest-future first, expired last.
 	day := func(n int) string { return time.Now().UTC().AddDate(0, 0, n).Format("2006-01-02") }
 	s.Ingest("amy", "c1", nil, []offer.Offer{
-		{ID: "a", Bank: "c1", Merchant: "Far", RewardText: "x", Status: offer.Eligible,
+		{ID: "a", Source: "c1", Merchant: "Far", RewardText: "x", Status: offer.Eligible,
 			ExpiryDate: day(180)},
-		{ID: "b", Bank: "c1", Merchant: "Soon", RewardText: "y", Status: offer.Eligible,
+		{ID: "b", Source: "c1", Merchant: "Soon", RewardText: "y", Status: offer.Eligible,
 			ExpiryDate: day(3)},
-		{ID: "c", Bank: "c1", Merchant: "Gone", RewardText: "z", Status: offer.Eligible,
+		{ID: "c", Source: "c1", Merchant: "Gone", RewardText: "z", Status: offer.Eligible,
 			ExpiryDate: day(-30)},
 	}, true, "")
 	all, _ := s.Search(Query{User: "amy"})
@@ -199,4 +200,97 @@ func TestTokenHash(t *testing.T) {
 	if TokenHashMatches("not-hex", tok) || TokenHashMatches("", tok) {
 		t.Fatal("malformed stored hash must never match")
 	}
+}
+
+// TestMigrateV3ToV4 builds an OLD-schema database (banks table, offers with
+// bank+source columns, human_requests with bank) and verifies Open() renames
+// everything to the source vocabulary in place, preserving data, and stays
+// idempotent across reopens.
+func TestMigrateV3ToV4(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v3.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`
+CREATE TABLE banks (
+  user TEXT NOT NULL DEFAULT 'default', key TEXT NOT NULL, name TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'never', last_sync TEXT, note TEXT NOT NULL DEFAULT '',
+  cards_json TEXT NOT NULL DEFAULT '[]', PRIMARY KEY (user, key));
+CREATE TABLE offers (
+  user TEXT NOT NULL DEFAULT 'default', id TEXT NOT NULL, bank TEXT NOT NULL,
+  card_label TEXT NOT NULL DEFAULT '', merchant TEXT NOT NULL, title TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '', reward_text TEXT NOT NULL DEFAULT '',
+  reward_value REAL, channel TEXT NOT NULL DEFAULT '', status TEXT NOT NULL DEFAULT 'eligible',
+  notes TEXT NOT NULL DEFAULT '', terms_url TEXT NOT NULL DEFAULT '', expiry_date TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT '', detail_url TEXT NOT NULL DEFAULT '', scraped_at TEXT NOT NULL,
+  PRIMARY KEY (user, bank, id));
+CREATE TABLE human_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, user TEXT NOT NULL DEFAULT 'default',
+  bank TEXT NOT NULL, prompt TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'pending',
+  answer TEXT NOT NULL DEFAULT '', created TEXT NOT NULL, responded TEXT);
+INSERT INTO banks(user,key,name) VALUES('default','examplebank','Example Source');
+INSERT INTO offers(user,id,bank,card_label,merchant,reward_text,source,scraped_at)
+VALUES('default','o1','examplebank','Card','Acme Store','100 points','example-offers','2026-01-01T00:00:00Z');
+INSERT INTO human_requests(user,bank,prompt,created) VALUES('default','examplebank','enter OTP','2026-01-01T00:00:00Z');
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+
+	// schema: sources table, offers source+origin, human_requests source
+	for q, want := range map[string]bool{
+		`SELECT count(*) FROM sqlite_master WHERE type='table' AND name='sources'`:     true,
+		`SELECT count(*) FROM sqlite_master WHERE type='table' AND name='banks'`:       false,
+		`SELECT count(*) FROM pragma_table_info('offers') WHERE name='source'`:         true,
+		`SELECT count(*) FROM pragma_table_info('offers') WHERE name='origin'`:         true,
+		`SELECT count(*) FROM pragma_table_info('offers') WHERE name='bank'`:           false,
+		`SELECT count(*) FROM pragma_table_info('human_requests') WHERE name='source'`: true,
+		`SELECT count(*) FROM pragma_table_info('human_requests') WHERE name='bank'`:   false,
+	} {
+		var n int
+		if err := s.db.QueryRow(q).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if (n > 0) != want {
+			t.Errorf("%s: got %d, want presence=%v", q, n, want)
+		}
+	}
+
+	// data preserved with renamed columns
+	var key, name string
+	if err := s.db.QueryRow(`SELECT key,name FROM sources WHERE user='default'`).Scan(&key, &name); err != nil {
+		t.Fatal(err)
+	}
+	if key != "examplebank" || name != "Example Source" {
+		t.Errorf("sources row: %q %q", key, name)
+	}
+	var src, origin, merchant string
+	if err := s.db.QueryRow(`SELECT source,origin,merchant FROM offers WHERE id='o1'`).Scan(&src, &origin, &merchant); err != nil {
+		t.Fatal(err)
+	}
+	if src != "examplebank" || origin != "example-offers" || merchant != "Acme Store" {
+		t.Errorf("offers row: source=%q origin=%q merchant=%q", src, origin, merchant)
+	}
+	var hrSrc string
+	if err := s.db.QueryRow(`SELECT source FROM human_requests`).Scan(&hrSrc); err != nil {
+		t.Fatal(err)
+	}
+	if hrSrc != "examplebank" {
+		t.Errorf("human_requests source: %q", hrSrc)
+	}
+
+	// idempotent: reopening must not error or double-apply
+	s2, err := Open(path)
+	if err != nil {
+		t.Fatalf("reopen after migration: %v", err)
+	}
+	s2.Close()
 }

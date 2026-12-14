@@ -76,7 +76,8 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 // IngestReq is the payload for POST /api/ingest.
 type IngestReq struct {
 	User     string        `json:"user"`
-	Bank     string        `json:"bank"`
+	Source   string        `json:"source"`
+	Bank     string        `json:"bank,omitempty"` // DEPRECATED alias of Source (one release; old servers read only this)
 	Worker   string        `json:"worker"`
 	Complete bool          `json:"complete"`
 	Note     string        `json:"note"`
@@ -89,22 +90,22 @@ func (c *Client) Ingest(ctx context.Context, req IngestReq) error {
 	return c.do(ctx, "POST", "/api/ingest", req, nil)
 }
 
-// SetBankStatus reports a client-side outcome (needs_you, error).
-func (c *Client) SetBankStatus(ctx context.Context, user, bank, status, note string) error {
-	return c.do(ctx, "POST", "/api/bank/status", map[string]string{
-		"user": user, "bank": bank, "status": status, "note": note,
+// SetSourceStatus reports a client-side outcome (needs_you, error).
+func (c *Client) SetSourceStatus(ctx context.Context, user, source, status, note string) error {
+	return c.do(ctx, "POST", "/api/source/status", map[string]string{
+		"user": user, "source": source, "bank": source, "status": status, "note": note,
 	}, nil)
 }
 
 // AskHumanRemote registers a 2FA prompt on the server (surfaced in the UI).
 // Only the config-authored prompt text is sent — never screenshots or page
 // content, which could carry account PII.
-func (c *Client) AskHumanRemote(ctx context.Context, user, bank, prompt string) (int64, error) {
+func (c *Client) AskHumanRemote(ctx context.Context, user, source, prompt string) (int64, error) {
 	var out struct {
 		ID int64 `json:"id"`
 	}
 	err := c.do(ctx, "POST", "/api/human", map[string]any{
-		"user": user, "bank": bank, "prompt": prompt,
+		"user": user, "source": source, "bank": source, "prompt": prompt,
 	}, &out)
 	return out.ID, err
 }
@@ -128,11 +129,11 @@ type ServerGate struct {
 	Poll   time.Duration
 }
 
-func (g *ServerGate) Ask(ctx context.Context, bank, prompt string, timeout time.Duration) (string, error) {
+func (g *ServerGate) Ask(ctx context.Context, source, prompt string, timeout time.Duration) (string, error) {
 	if g.Poll == 0 {
 		g.Poll = 3 * time.Second
 	}
-	id, err := g.Client.AskHumanRemote(ctx, g.User, bank, prompt)
+	id, err := g.Client.AskHumanRemote(ctx, g.User, source, prompt)
 	if err != nil {
 		return "", err
 	}

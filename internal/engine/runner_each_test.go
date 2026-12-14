@@ -17,7 +17,7 @@ const eachCtxDoc = `{"products":{"TOK":{"product":{"description":"Blue Cash Ever
 
 func TestEachCardLabelContextAndCompleteFlag(t *testing.T) {
 	r := &Runner{
-		Bank: &config.Bank{
+		Source: &config.Source{
 			ID:      "t",
 			BaseURL: "https://example.test",
 			Offers: []config.Step{
@@ -62,7 +62,7 @@ func TestEachCardLabelContextAndCompleteFlag(t *testing.T) {
 
 func TestCompleteFalseWhenNoOffers(t *testing.T) {
 	r := &Runner{
-		Bank: &config.Bank{ID: "t", BaseURL: "https://example.test",
+		Source: &config.Source{ID: "t", BaseURL: "https://example.test",
 			Offers: []config.Step{{FetchAPI: &config.FetchAPISpec{URL: "/x"}}}},
 		Browser: &fakeBrowser{body: `{"nothing":1}`, status: 200},
 	}
@@ -76,7 +76,7 @@ func TestRateLimitCappedSingleRetry(t *testing.T) {
 	maxRetryWait = 50 * time.Millisecond
 	defer func() { maxRetryWait = saved }()
 	r := &Runner{
-		Bank: &config.Bank{ID: "t", BaseURL: "https://example.test",
+		Source: &config.Source{ID: "t", BaseURL: "https://example.test",
 			Offers: []config.Step{{FetchAPI: &config.FetchAPISpec{URL: "/x", Name: "x"}}}},
 		Browser: &fakeBrowser{body: "{}", status: 429, retryAfter: "86400"},
 	}

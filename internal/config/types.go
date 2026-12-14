@@ -1,6 +1,6 @@
-// Package config defines the offerhound bank-automation DSL.
+// Package config defines the offerhound source-automation DSL.
 //
-// A Bank config is a YAML file describing how to authenticate against one
+// A Source config is a YAML file describing how to authenticate against one
 // issuer and where its personalized card offers live. Shape: tagged
 // polymorphic steps validated up front so most config mistakes fail at
 // `offerhound verify`, not at 3am sync time.
@@ -104,6 +104,10 @@ type Extract struct {
 	Items  string              `yaml:"items"`  // gjson path to the item array
 	Fields map[string]FieldMap `yaml:"fields"` // offer field -> mapping
 	Status string              `yaml:"status"` // eligible | enrolled
+	// IDExtra, when set, appends its value to the dedupe key — same
+	// merchant+reward at different locations (store branches) stays two
+	// offers instead of collapsing into one.
+	IDExtra *FieldMap `yaml:"idExtra"`
 }
 
 // CardsSpec extracts per-card labels for UI chips.
@@ -285,8 +289,8 @@ func (s *Step) Types() []StepType {
 	return out
 }
 
-// Bank is a complete bank configuration document.
-type Bank struct {
+// Source is a complete source configuration document.
+type Source struct {
 	ID          string        `yaml:"id"`
 	Name        string        `yaml:"name"`
 	BaseURL     string        `yaml:"baseUrl"`
@@ -301,7 +305,7 @@ type Bank struct {
 }
 
 // Path returns the file the config was loaded from (if any).
-func (b *Bank) Path() string { return b.path }
+func (b *Source) Path() string { return b.path }
 
 var (
 	idRe      = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
@@ -312,9 +316,9 @@ var (
 
 // Validate enforces DSL invariants, including the read-only rule: offer
 // flows may not click, type, or pause for humans — scraping only.
-func (b *Bank) Validate() error {
+func (b *Source) Validate() error {
 	berr := func(f string, a ...any) error {
-		return fmt.Errorf("bank %q (%s): %s", b.ID, b.path, fmt.Sprintf(f, a...))
+		return fmt.Errorf("source %q (%s): %s", b.ID, b.path, fmt.Sprintf(f, a...))
 	}
 	if !idRe.MatchString(b.ID) {
 		return berr("id must match ^[a-z0-9][a-z0-9_-]{0,31}$")

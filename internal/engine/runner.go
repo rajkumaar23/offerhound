@@ -18,7 +18,7 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-// Result of a bank sync.
+// Result of a source sync.
 type Result struct {
 	Cards      []offer.Card
 	Offers     []offer.Offer
@@ -27,9 +27,9 @@ type Result struct {
 	Err        error
 }
 
-// Runner executes one bank's flows.
+// Runner executes one source's flows.
 type Runner struct {
-	Bank    *config.Bank
+	Source  *config.Source
 	Browser Browser
 	Gate    Gate      // nil => human steps fail fast
 	Log     io.Writer // progress (may be io.Discard)
@@ -46,7 +46,7 @@ var maxRetryWait = 2 * time.Minute
 
 func (r *Runner) logf(f string, a ...any) {
 	if r.Log != nil {
-		fmt.Fprintf(r.Log, "[%s] "+f+"\n", append([]any{r.Bank.ID}, a...)...)
+		fmt.Fprintf(r.Log, "[%s] "+f+"\n", append([]any{r.Source.ID}, a...)...)
 	}
 }
 
@@ -60,11 +60,11 @@ func (r *Runner) now() time.Time {
 // Run executes login (probe-gated) then all offers steps.
 func (r *Runner) Run(ctx context.Context) Result {
 	res := Result{Complete: true}
-	if err := r.Browser.Navigate(ctx, r.Bank.BaseURL); err != nil {
+	if err := r.Browser.Navigate(ctx, r.Source.BaseURL); err != nil {
 		res.Err = fmt.Errorf("open base url: %w", err)
 		return res
 	}
-	if r.Bank.Login != nil {
+	if r.Source.Login != nil {
 		signedIn, err := r.probe(ctx)
 		if err != nil {
 			res.Err = err
@@ -72,7 +72,7 @@ func (r *Runner) Run(ctx context.Context) Result {
 		}
 		if !signedIn {
 			r.logf("signed out; running login flow")
-			if err := r.runSteps(ctx, r.Bank.Login.Steps); err != nil {
+			if err := r.runSteps(ctx, r.Source.Login.Steps); err != nil {
 				res.Err = fmt.Errorf("login flow: %w", err)
 				return res
 			}
@@ -80,9 +80,9 @@ func (r *Runner) Run(ctx context.Context) Result {
 			r.logf("session alive; skipping login")
 		}
 	}
-	lim := newLimiter(r.Bank.RateLimit)
+	lim := newLimiter(r.Source.RateLimit)
 	saved := map[string][]byte{}
-	for i, s := range r.Bank.Offers {
+	for i, s := range r.Source.Offers {
 		f := s.FetchAPI
 		if f == nil {
 			continue
@@ -219,7 +219,7 @@ func (r *Runner) fetchExtract(ctx context.Context, f *config.FetchAPISpec, vars 
 			if lbl, ok := vars["cardLabel"].(string); ok && lbl != "" {
 				cardLabel = lbl
 			}
-			offers, err := MapOffers(r.Bank.ID, cardLabel, doc, f.Extract, r.now())
+			offers, err := MapOffers(r.Source.ID, cardLabel, doc, f.Extract, r.now())
 			if err != nil {
 				return fmt.Errorf("extract (%s): %w", f.Name, err)
 			}
@@ -250,7 +250,7 @@ func escapeQuotes(s string) string {
 }
 
 func (r *Runner) fetch(ctx context.Context, u string, headers map[string]string) (body string, status int, retryAfter string, err error) {
-	// An empty record, never null: bank pages instrument window.fetch
+	// An empty record, never null: source pages instrument window.fetch
 	// (a RUM vendor wraps fetch on one major issuer portal) and the wrapper type-checks
 	// headers, throwing TypeError on null. Pinned by TestFetchExpression.
 	h := "{}"
@@ -323,13 +323,13 @@ func (r *Runner) fetchDirect(ctx context.Context, u string, headers map[string]s
 }
 
 func (r *Runner) probe(ctx context.Context) (bool, error) {
-	p := r.Bank.Login.Probe
+	p := r.Source.Login.Probe
 	if p == nil || p.FetchAPI == "" {
 		return false, nil // no probe => always run login steps
 	}
 	abs := p.FetchAPI
 	if !strings.HasPrefix(abs, "http") {
-		abs = strings.TrimSuffix(r.Bank.BaseURL, "/") + p.FetchAPI
+		abs = strings.TrimSuffix(r.Source.BaseURL, "/") + p.FetchAPI
 	}
 	body, status, _, err := r.fetch(ctx, abs, nil)
 	if err != nil {
@@ -381,7 +381,7 @@ func (r *Runner) runSteps(ctx context.Context, steps []config.Step) error {
 		case s.Fill != nil:
 			val := s.Fill.Value
 			if s.Fill.ValueFrom != "" {
-				ref, ok := r.Bank.Credentials[strings.TrimPrefix(s.Fill.ValueFrom, "credential.")]
+				ref, ok := r.Source.Credentials[strings.TrimPrefix(s.Fill.ValueFrom, "credential.")]
 				if !ok {
 					return fmt.Errorf("unknown credential in valueFrom: %s", s.Fill.ValueFrom)
 				}
@@ -424,8 +424,8 @@ func (r *Runner) runSteps(ctx context.Context, steps []config.Step) error {
 				return fmt.Errorf("human step requires a gate (run headfully or wire --server)")
 			}
 			// Prompt text only — the browser page is never captured or
-			// relayed (bank screens carry account PII).
-			answer, err := r.Gate.Ask(ctx, r.Bank.ID, s.Human.Prompt, s.Human.Timeout.Dur())
+			// relayed (source screens carry account PII).
+			answer, err := r.Gate.Ask(ctx, r.Source.ID, s.Human.Prompt, s.Human.Timeout.Dur())
 			if err != nil {
 				return fmt.Errorf("human step: %w", err)
 			}

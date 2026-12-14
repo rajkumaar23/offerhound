@@ -96,12 +96,12 @@ func TestAttachModeRequiresCDP(t *testing.T) {
 }
 
 func TestExamplesDir(t *testing.T) {
-	banks, err := LoadDir("../../docs/examples")
+	sources, err := LoadDir("../../docs/examples")
 	if err != nil {
 		t.Fatalf("examples must validate: %v", err)
 	}
-	if len(banks) < 1 {
-		t.Fatalf("expected >=1 example config, got %d", len(banks))
+	if len(sources) < 1 {
+		t.Fatalf("expected >=1 example config, got %d", len(sources))
 	}
 }
 

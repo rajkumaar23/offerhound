@@ -22,7 +22,7 @@ func TestMapOffers(t *testing.T) {
 			"rewardText": {Path: "buttonText"},
 			"channel":    {Path: "text"},
 			"notes":      {Path: "subText"},
-			"source":     {Path: "offerSources", First: true},
+			"origin":     {Path: "offerSources", First: true},
 			"expiryDate": {Path: "badge.text", Transform: "daysLeftToDate"},
 		},
 	}
@@ -37,8 +37,8 @@ func TestMapOffers(t *testing.T) {
 	if o.Merchant != "Chewy" || o.RewardText != "7X miles" || o.RewardValue != 7 {
 		t.Fatalf("bad mapping: %+v", o)
 	}
-	if o.Notes != "7X on autoship only" || o.Source != "affiliate" {
-		t.Fatalf("notes/source mapping: %+v", o)
+	if o.Notes != "7X on autoship only" || o.Origin != "affiliate" {
+		t.Fatalf("notes/origin mapping: %+v", o)
 	}
 	if o.Status != "eligible" || o.CardLabel != "Venture …1234" {
 		t.Fatalf("status/card: %+v", o)

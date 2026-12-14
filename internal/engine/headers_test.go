@@ -102,7 +102,7 @@ func TestFetchExtractResolvesHeaderRefs(t *testing.T) {
 	}
 	fb := &fakeBrowser{body: `{"items":[]}`, status: 200}
 	r := &Runner{
-		Bank:    &config.Bank{ID: "t", BaseURL: "https://example.test"},
+		Source:  &config.Source{ID: "t", BaseURL: "https://example.test"},
 		Browser: fb,
 		Log:     io.Discard,
 	}

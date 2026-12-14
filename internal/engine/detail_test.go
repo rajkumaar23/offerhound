@@ -64,7 +64,7 @@ func TestDetailEnrichment(t *testing.T) {
 		"/feed/":         feedJSON,
 		"/xhr/feed/":     expediaDetailJSON, // only Expedia fetch matches substring; Chewy gets same doc (fine)
 	}}
-	bank := &config.Bank{
+	source := &config.Source{
 		ID:      "examplebank",
 		BaseURL: "https://offers.example.test",
 		RateLimit: config.RateLimit{
@@ -96,12 +96,12 @@ func TestDetailEnrichment(t *testing.T) {
 		}},
 		},
 	}
-	r := &Runner{Bank: bank, Browser: fake, Log: nil, Now: func() time.Time { return time.Unix(0, 0).UTC() }}
+	r := &Runner{Source: source, Browser: fake, Log: nil, Now: func() time.Time { return time.Unix(0, 0).UTC() }}
 
 	// account step first (mimics the real two-step config)
-	r.Bank.Offers = append([]config.Step{{FetchAPI: &config.FetchAPISpec{
+	r.Source.Offers = append([]config.Step{{FetchAPI: &config.FetchAPISpec{
 		Name: "accounts", URL: "/user-accounts", SaveAs: "accounts",
-	}}}, r.Bank.Offers...)
+	}}}, r.Source.Offers...)
 
 	res := r.Run(context.Background())
 	if res.Err != nil {

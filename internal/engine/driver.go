@@ -1,4 +1,4 @@
-// Package engine executes bank DSL flows against a real browser over CDP.
+// Package engine executes source DSL flows against a real browser over CDP.
 package engine
 
 import (
@@ -29,7 +29,7 @@ type Browser interface {
 	Close()
 }
 
-// NewBrowser builds a Browser for the bank's config: either launches a
+// NewBrowser builds a Browser for the source's config: either launches a
 // dedicated Chrome (headless/headful, persistent profile) or attaches to an
 // already-running one via its CDP URL.
 func NewBrowser(b config.BrowserConfig, baseURL string) (Browser, error) {
