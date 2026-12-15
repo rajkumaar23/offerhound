@@ -240,6 +240,75 @@ $("#sheetClose").onclick = () => $("#sheet").classList.add("hidden");
 $("#sheet").onclick = (e) => { if (e.target.id === "sheet") $("#sheet").classList.add("hidden"); };
 $("#humanSheet").onclick = (e) => { if (e.target.id === "humanSheet") $("#humanSheet").classList.add("hidden"); };
 
+// --- traveler location (UI-set, workers read it on their next sync) ---
+let locPending = null;
+
+async function loadLocation() {
+  let loc = null;
+  try { loc = await api("/api/location"); } catch (e) { /* offline shell */ }
+  $("#locBtn").textContent = loc && loc.set ? "📍 " + (loc.label || "custom") : "📍 home";
+}
+
+function locRender(results) {
+  const box = $("#locResults");
+  box.innerHTML = "";
+  if (!results.length) {
+    box.innerHTML = '<div class="sub">No results.</div>';
+    return;
+  }
+  results.forEach((r) => {
+    const b = document.createElement("button");
+    b.className = "chip locresult";
+    b.textContent = r.display_name;
+    b.onclick = () => {
+      locPending = {
+        lat: parseFloat(r.lat), lng: parseFloat(r.lon),
+        label: (r.display_name.split(",")[0] || "custom").trim(),
+      };
+      box.querySelectorAll(".locresult").forEach((x) => x.classList.remove("on"));
+      b.classList.add("on");
+      $("#locSet").disabled = false;
+    };
+    box.appendChild(b);
+  });
+}
+
+async function locSearch() {
+  const q = $("#locQuery").value.trim();
+  if (!q) return;
+  $("#locSearch").disabled = true;
+  try {
+    const res = await fetch("https://nominatim.openstreetmap.org/search?" +
+      new URLSearchParams({ q, format: "jsonv2", limit: "6" }));
+    locRender(await res.json() || []);
+  } catch (e) {
+    $("#locResults").innerHTML = '<div class="sub">Search failed — check your connection.</div>';
+  }
+  $("#locSearch").disabled = false;
+}
+
+async function locSubmit(body) {
+  try {
+    await fetch("/api/location", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  } catch (e) { /* the chip refresh will show the truth */ }
+  $("#locSheet").classList.add("hidden");
+  locPending = null;
+  $("#locSet").disabled = true;
+  loadLocation();
+}
+
+$("#locBtn").onclick = () => $("#locSheet").classList.remove("hidden");
+$("#locClose").onclick = () => $("#locSheet").classList.add("hidden");
+$("#locSheet").onclick = (e) => { if (e.target.id === "locSheet") $("#locSheet").classList.add("hidden"); };
+$("#locSearch").onclick = locSearch;
+$("#locQuery").addEventListener("keydown", (e) => { if (e.key === "Enter") locSearch(); });
+$("#locSet").onclick = () => { if (locPending) locSubmit(locPending); };
+$("#locReset").onclick = () => locSubmit({ reset: true });
+
 renderUsers().then(renderAll);
+loadLocation();
 setInterval(pollHuman, 5000);
 setInterval(renderSources, 30000);
