@@ -139,7 +139,10 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 96px; }
 .sheet .sub { color: var(--dim); font-size: 13px; }
 .notes { white-space: pre-wrap; font-size: 13.5px; background: var(--surface2); border: 1px solid var(--border-soft); border-radius: 10px; padding: 12px 14px; }
 .locrow { display: flex; gap: 8px; margin: 12px 0; }
-.locrow input { flex: 1; }
+.locrow input { flex: 1; min-width: 0; }
+/* .btn is width:100% by design (stacked sheet buttons) — inside the flex
+   row it would swallow the whole row and squeeze the input to a sliver. */
+.locrow .btn { width: auto; flex: 0 0 auto; }
 #locResults { display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; }
 #locResults .locresult { text-align: left; white-space: normal; }
 #locResults .locresult.on { border-color: var(--accent); color: var(--accent-hi); background: var(--accent-soft); }
