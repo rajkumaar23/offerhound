@@ -76,13 +76,6 @@ func MapOffers(sourceID, cardLabel string, doc []byte, ex *config.Extract, scrap
 				} else {
 					s = ""
 				}
-			case "coords":
-				// {lat,lng} object -> "47.6139, -122.3212" (branch location).
-				if v.Get("lat").Exists() && v.Get("lng").Exists() {
-					s = fmt.Sprintf("%.4f, %.4f", v.Get("lat").Float(), v.Get("lng").Float())
-				} else {
-					s = ""
-				}
 			case "":
 				// collapse newlines from button labels ("Spend $20,\n earn 500 miles")
 				s = strings.Join(strings.Fields(s), " ")
@@ -99,20 +92,6 @@ func MapOffers(sourceID, cardLabel string, doc []byte, ex *config.Extract, scrap
 		title, hasTitle := get("title")
 		if !hasTitle {
 			title = reward
-		}
-		extraID := ""
-		if ex.IDExtra != nil {
-			fm := *ex.IDExtra
-			switch {
-			case fm.Const != "":
-				extraID = fm.Const
-			case fm.Path != "":
-				p := cleanPath(fm.Path)
-				if fm.First {
-					p += ".0"
-				}
-				extraID = item.Get(p).String()
-			}
 		}
 		o := offer.Offer{
 			Source:    sourceID,
@@ -137,7 +116,7 @@ func MapOffers(sourceID, cardLabel string, doc []byte, ex *config.Extract, scrap
 		o.DetailURL = mustGet(get, "detailUrl")
 		o.SourceID = mustGet(get, "sourceId") // raw issuer id for detail URL templating
 		o.RewardValue = parseRewardValue(o.RewardText)
-		o.ID = OfferIDWith(o, extraID)
+		o.ID = OfferID(o)
 		out = append(out, o)
 		return true
 	})
@@ -145,12 +124,8 @@ func MapOffers(sourceID, cardLabel string, doc []byte, ex *config.Extract, scrap
 }
 
 // OfferID derives a stable id from the business key.
-func OfferID(o offer.Offer) string { return OfferIDWith(o, "") }
-
-// OfferIDWith appends extra to the dedupe key (see Extract.IDExtra): the
-// same merchant+reward at different locations stays two offers.
-func OfferIDWith(o offer.Offer, extra string) string {
-	key := strings.ToLower(fmt.Sprintf("%s|%s|%s|%s|%s", o.Source, o.CardLabel, o.Merchant, o.RewardText, extra))
+func OfferID(o offer.Offer) string {
+	key := strings.ToLower(fmt.Sprintf("%s|%s|%s|%s", o.Source, o.CardLabel, o.Merchant, o.RewardText))
 	seed := sha1.Sum([]byte(key))
 	return fmt.Sprintf("%s-%x", o.Source, seed[:10])
 }

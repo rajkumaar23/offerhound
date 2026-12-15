@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"regexp"
 	"strings"
 	"time"
 
@@ -76,33 +75,4 @@ func resolveCredential(ref string) (string, error) {
 	default:
 		return "", fmt.Errorf("unknown credential scheme %q", scheme)
 	}
-}
-
-// headerRefRe matches values that START with a credential-reference scheme
-// (env://NAME, file://path). Plain header values (content types, opaque
-// tokens without a leading scheme) never match and pass through untouched.
-var headerRefRe = regexp.MustCompile(`^[a-z][a-z0-9+.-]*://`)
-
-// resolveHeaders materializes credential references found in fetch header
-// values, so API tokens can live in env vars / secret files instead of YAML
-// (same posture as the credentials: map). A reference that fails to resolve
-// is a hard error: silently sending the literal ref string would ship a
-// broken auth header to the target host, and silently dropping it would
-// look like an auth failure with no cause.
-func resolveHeaders(h map[string]string) (map[string]string, error) {
-	if len(h) == 0 {
-		return h, nil
-	}
-	out := make(map[string]string, len(h))
-	for k, v := range h {
-		if headerRefRe.MatchString(v) {
-			rv, err := resolveCredential(v)
-			if err != nil {
-				return nil, fmt.Errorf("header %q: %w", k, err)
-			}
-			v = rv
-		}
-		out[k] = v
-	}
-	return out, nil
 }

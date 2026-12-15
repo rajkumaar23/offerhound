@@ -16,7 +16,6 @@
   <div class="bar">
     <div class="brand"><img src="/assets/mascot.png" alt="" class="brand-mascot"> offerhound</div>
     <div id="sources" class="banks"></div>
-    <button id="locBtn" class="chip" aria-label="Location">📍 home</button>
     <select id="userSel" class="usersel" aria-label="Wallet"></select>
   </div>
 </header>
@@ -66,21 +65,6 @@
   </div>
 </div>
 
-<div id="locSheet" class="sheet hidden">
-  <div class="sheet-inner">
-    <div class="sheet-grab"></div>
-    <h2>📍 Location</h2>
-    <div class="sub">Offers follow your location. Search a city, pick a result, then set it. Sync workers pick it up on their next run.</div>
-    <div class="locrow">
-      <input id="locQuery" placeholder="City… (e.g. Austin)" enterkeyhint="search">
-      <button id="locSearch" class="btn">Search</button>
-    </div>
-    <div id="locResults"></div>
-    <button id="locSet" class="btn primary" disabled>Set location</button>
-    <button id="locReset" class="btn">Back home</button>
-    <button id="locClose" class="btn">Close</button>
-  </div>
-</div>
 
 <script>window.OFFERHOUND={"remoteIcons":true};</script>
 <script src="/assets/app.js"></script>

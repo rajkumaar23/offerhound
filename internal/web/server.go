@@ -89,61 +89,8 @@ func (sv *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/human", sv.authWrite(sv.apiAskHuman))
 	mux.HandleFunc("POST /api/source/status", sv.authWrite(sv.apiSourceStatus))
 	mux.HandleFunc("POST /api/bank/status", sv.authWrite(sv.apiSourceStatus)) // DEPRECATED alias (one release)
-	// Traveler location (set from the UI, read by sync workers). Open like
-	// the human-answer POST — the route is LAN-only, and the worst a
-	// mis-set location does is change which offers a worker collects.
-	mux.HandleFunc("GET /api/location", sv.apiGetLocation)
-	mux.HandleFunc("POST /api/location", sv.apiSetLocation)
-	mux.HandleFunc("POST /api/human/{id}/answer", sv.apiHumanAnswer) // the human has no token
+	mux.HandleFunc("POST /api/human/{id}/answer", sv.apiHumanAnswer)          // the human has no token
 	return mux
-}
-
-// apiGetLocation reports the traveler-location override ({"set": false} when
-// unset — workers then use their configured home default).
-func (sv *Server) apiGetLocation(w http.ResponseWriter, r *http.Request) {
-	v, ok := sv.Store.GetSetting(store.SettingLocation)
-	if !ok {
-		jsonOut(w, map[string]any{"set": false})
-		return
-	}
-	var loc map[string]any
-	if err := json.Unmarshal([]byte(v), &loc); err != nil {
-		jsonOut(w, map[string]any{"set": false})
-		return
-	}
-	loc["set"] = true
-	jsonOut(w, loc)
-}
-
-// apiSetLocation stores (or, with reset, removes) the traveler location.
-func (sv *Server) apiSetLocation(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Reset bool    `json:"reset"`
-		Lat   float64 `json:"lat"`
-		Lng   float64 `json:"lng"`
-		Label string  `json:"label"`
-	}
-	if !decode(w, r, &body) {
-		return
-	}
-	if body.Reset {
-		if err := sv.Store.DeleteSetting(store.SettingLocation); err != nil {
-			http.Error(w, err.Error(), 500)
-			return
-		}
-		jsonOut(w, map[string]any{"ok": true, "set": false})
-		return
-	}
-	if body.Lat < -90 || body.Lat > 90 || body.Lng < -180 || body.Lng > 180 {
-		http.Error(w, "bad coordinates", http.StatusBadRequest)
-		return
-	}
-	b, _ := json.Marshal(map[string]any{"lat": body.Lat, "lng": body.Lng, "label": body.Label})
-	if err := sv.Store.SetSetting(store.SettingLocation, string(b)); err != nil {
-		http.Error(w, err.Error(), 500)
-		return
-	}
-	jsonOut(w, map[string]any{"ok": true, "set": true, "lat": body.Lat, "lng": body.Lng, "label": body.Label})
 }
 
 // --- auth ----------------------------------------------------------------

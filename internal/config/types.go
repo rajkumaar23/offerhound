@@ -104,10 +104,6 @@ type Extract struct {
 	Items  string              `yaml:"items"`  // gjson path to the item array
 	Fields map[string]FieldMap `yaml:"fields"` // offer field -> mapping
 	Status string              `yaml:"status"` // eligible | enrolled
-	// IDExtra, when set, appends its value to the dedupe key — same
-	// merchant+reward at different locations (store branches) stays two
-	// offers instead of collapsing into one.
-	IDExtra *FieldMap `yaml:"idExtra"`
 }
 
 // CardsSpec extracts per-card labels for UI chips.
@@ -162,8 +158,7 @@ type FetchAPISpec struct {
 	SaveAs   string            `yaml:"saveAs"`
 	Devalue  bool              `yaml:"devalue"` // decode SvelteKit flat-array wire format
 	Decode   *DecodeSpec       `yaml:"decode"`  // generalized body decoder (supersedes devalue when set)
-	Headers  map[string]string `yaml:"headers"` // values may be credential refs (env://NAME, file://path)
-	Direct   bool              `yaml:"direct"`  // server-side HTTP GET instead of in-tab fetch()
+	Headers  map[string]string `yaml:"headers"`
 	Paginate *Paginate         `yaml:"paginate"`
 	Each     *EachSpec         `yaml:"each"`
 	Extract  *Extract          `yaml:"extract"`
@@ -175,7 +170,7 @@ type FetchAPISpec struct {
 // every element of Root becomes "PrefixFrom: TextFrom[0]\nTextFrom[1]…".
 // Handles both {title, markdownTextSections[]} term shapes and
 // {name, displayAmount} rate-category shapes. A Root that resolves to a
-// single OBJECT (an address block, say) renders as a one-element list.
+// single OBJECT renders as a one-element list.
 type NoteBlock struct {
 	Root       string `yaml:"root"`       // gjson path to an array (or object)
 	PrefixFrom string `yaml:"prefixFrom"` // element field used as "Title:" (optional)
@@ -191,7 +186,6 @@ type DetailSpec struct {
 	URL       string            `yaml:"fetchApi"`
 	Headers   map[string]string `yaml:"headers"`
 	Decode    *DecodeSpec       `yaml:"decode"`
-	Direct    bool              `yaml:"direct"` // server-side GET instead of in-tab fetch()
 	Notes     []NoteBlock       `yaml:"notes"`
 	TermsPath string            `yaml:"termsPath"` // gjson path for termsUrl (optional)
 }
@@ -239,7 +233,6 @@ type stepYAML struct {
 	FetchAPI     string            `yaml:"fetchApi"`
 	SaveAs       string            `yaml:"saveAs"`
 	Devalue      bool              `yaml:"devalue"`
-	Direct       bool              `yaml:"direct"`
 	Decode       *DecodeSpec       `yaml:"decode"`
 	Headers      map[string]string `yaml:"headers"`
 	Paginate     *Paginate         `yaml:"paginate"`
@@ -265,7 +258,7 @@ func (s *Step) UnmarshalYAML(value *yaml.Node) error {
 		s.FetchAPI = &FetchAPISpec{
 			Name: y.Name, URL: y.FetchAPI, SaveAs: y.SaveAs, Devalue: y.Devalue,
 			Decode: y.Decode, Headers: y.Headers, Paginate: y.Paginate, Each: y.Each, Detail: y.Detail,
-			Extract: y.Extract, Cards: y.Cards, Direct: y.Direct,
+			Extract: y.Extract, Cards: y.Cards,
 		}
 	}
 	return nil
@@ -315,21 +308,6 @@ var (
 	scriptID  = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	assignVar = regexp.MustCompile(`^[A-Za-z_$][A-Za-z0-9_$]{0,127}$`)
 )
-
-// NeedsBrowser reports whether this source's flows need a browser tab.
-// Direct-only API sources (no login section, every offers step direct)
-// run entirely server-side — no browser is launched for them.
-func (b *Source) NeedsBrowser() bool {
-	if b.Login != nil {
-		return true
-	}
-	for _, s := range b.Offers {
-		if s.FetchAPI == nil || !s.FetchAPI.Direct {
-			return true
-		}
-	}
-	return false
-}
 
 // Validate enforces DSL invariants, including the read-only rule: offer
 // flows may not click, type, or pause for humans — scraping only.

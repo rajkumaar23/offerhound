@@ -107,34 +107,3 @@ func TestExamplesDir(t *testing.T) {
 
 // direct: true must survive the stepYAML wire form into FetchAPISpec —
 // a silently-dropped flag would flip the step back to in-tab fetch().
-func TestParseDirectFetchStep(t *testing.T) {
-	const y = `
-id: acme
-name: Acme API
-baseUrl: https://offers.acme.example
-offers:
-  - name: direct
-    fetchApi: https://api.acme.example/v1/items
-    direct: true
-    headers:
-      authorization: "file:///run/secrets/tok"
-    extract:
-      items: "$.items[*]"
-      fields:
-        merchant: name
-`
-	b, err := Parse([]byte(y), "test.yaml")
-	if err != nil {
-		t.Fatalf("valid config rejected: %v", err)
-	}
-	if len(b.Offers) != 1 || b.Offers[0].FetchAPI == nil {
-		t.Fatalf("offers step missing: %+v", b.Offers)
-	}
-	f := b.Offers[0].FetchAPI
-	if !f.Direct {
-		t.Fatal("direct: true was not parsed into FetchAPISpec.Direct")
-	}
-	if f.Headers["authorization"] != "file:///run/secrets/tok" {
-		t.Fatalf("headers not parsed: %v", f.Headers)
-	}
-}

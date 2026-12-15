@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/http"
 	"net/url"
 	"strings"
 	"text/template"
@@ -34,9 +33,6 @@ type Runner struct {
 	Gate    Gate      // nil => human steps fail fast
 	Log     io.Writer // progress (may be io.Discard)
 	Now     func() time.Time
-	// HTTPClient overrides the client used for Direct fetchApi steps
-	// (nil => package default). Tests point it at an httptest server.
-	HTTPClient *http.Client
 }
 
 // maxRetryWait caps how much of a 429 Retry-After we ever sleep: portals
@@ -60,14 +56,9 @@ func (r *Runner) now() time.Time {
 // Run executes login (probe-gated) then all offers steps.
 func (r *Runner) Run(ctx context.Context) Result {
 	res := Result{Complete: true}
-	// Direct-only sources carry no Browser at all — everything below
-	// that needs a tab is login/waitSelector territory, which such
-	// configs are not allowed to have anyway.
-	if r.Browser != nil {
-		if err := r.Browser.Navigate(ctx, r.Source.BaseURL); err != nil {
-			res.Err = fmt.Errorf("open base url: %w", err)
-			return res
-		}
+	if err := r.Browser.Navigate(ctx, r.Source.BaseURL); err != nil {
+		res.Err = fmt.Errorf("open base url: %w", err)
+		return res
 	}
 	if r.Source.Login != nil {
 		signedIn, err := r.probe(ctx)
@@ -142,10 +133,6 @@ func (r *Runner) fetchExtract(ctx context.Context, f *config.FetchAPISpec, vars 
 	if err != nil {
 		return fmt.Errorf("url template: %w", err)
 	}
-	hdrs, err := resolveHeaders(f.Headers)
-	if err != nil {
-		return fmt.Errorf("headers (%s): %w", f.Name, err)
-	}
 	cursor := ""
 	pages := 0
 	gave429Retry := false
@@ -159,15 +146,7 @@ func (r *Runner) fetchExtract(ctx context.Context, f *config.FetchAPISpec, vars 
 			}
 			pageURL += sep + f.Paginate.CursorParam + "=" + url.QueryEscape(cursor)
 		}
-		var body string
-		var status int
-		var retryAfter string
-		var err error
-		if f.Direct {
-			body, status, retryAfter, err = r.fetchDirect(ctx, pageURL, hdrs)
-		} else {
-			body, status, retryAfter, err = r.fetch(ctx, pageURL, hdrs)
-		}
+		body, status, retryAfter, err := r.fetch(ctx, pageURL, f.Headers)
 		if err != nil {
 			return err
 		}
@@ -292,39 +271,6 @@ func (r *Runner) fetch(ctx context.Context, u string, headers map[string]string)
 		return "", 0, "", fmt.Errorf("fetch envelope: %w", err)
 	}
 	return out.Body, out.Status, out.RetryAfter, nil
-}
-
-// directClient serves Direct fetchApi steps; Runner.HTTPClient can override.
-var directClient = &http.Client{Timeout: 90 * time.Second}
-
-// fetchDirect performs a server-side HTTP GET — no browser tab, no cookies,
-// no page origin. For API-only sources that authenticate with request
-// headers: some targets fingerprint browsers (bot detection that soft-
-// degrades to empty payloads instead of 403s), and in-tab fetch() can never
-// shed the browser's forbidden sec-* headers. Direct mode also sidesteps
-// CORS entirely. Response bodies are capped at 32 MiB.
-func (r *Runner) fetchDirect(ctx context.Context, u string, headers map[string]string) (body string, status int, retryAfter string, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return "", 0, "", fmt.Errorf("direct request (%s): %w", u, err)
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	client := directClient
-	if r.HTTPClient != nil {
-		client = r.HTTPClient
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", 0, "", fmt.Errorf("direct fetch (%s): %w", u, err)
-	}
-	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
-	if err != nil {
-		return "", 0, "", fmt.Errorf("direct read (%s): %w", u, err)
-	}
-	return string(b), resp.StatusCode, resp.Header.Get("Retry-After"), nil
 }
 
 func (r *Runner) probe(ctx context.Context) (bool, error) {

@@ -65,33 +65,6 @@ func Open(path string) (*Store, error) {
 
 func (s *Store) Close() error { return s.db.Close() }
 
-// --- settings (small kv for non-offer state, e.g. the traveler location) ---
-
-// SettingLocation is the settings key for the traveler-location override.
-const SettingLocation = "location"
-
-// GetSetting returns a setting's value; absent (or unreadable) keys report
-// false — settings are non-critical state, so read errors degrade to unset.
-func (s *Store) GetSetting(key string) (string, bool) {
-	var v string
-	err := s.db.QueryRow(`SELECT value FROM settings WHERE key=?`, key).Scan(&v)
-	if err != nil {
-		return "", false
-	}
-	return v, true
-}
-
-func (s *Store) SetSetting(key, value string) error {
-	_, err := s.db.Exec(`INSERT INTO settings(key,value) VALUES(?,?)
-		ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
-	return err
-}
-
-func (s *Store) DeleteSetting(key string) error {
-	_, err := s.db.Exec(`DELETE FROM settings WHERE key=?`, key)
-	return err
-}
-
 const schema = `
 CREATE TABLE IF NOT EXISTS sources (
   user       TEXT NOT NULL DEFAULT 'default',
@@ -125,10 +98,6 @@ CREATE TABLE IF NOT EXISTS offers (
   FOREIGN KEY (user, source) REFERENCES sources(user, key) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_offers_lookup ON offers(user, source, merchant);
-CREATE TABLE IF NOT EXISTS settings (
-  key   TEXT PRIMARY KEY,
-  value TEXT NOT NULL
-);
 CREATE TABLE IF NOT EXISTS human_requests (
   id        INTEGER PRIMARY KEY AUTOINCREMENT,
   user      TEXT NOT NULL DEFAULT 'default',
