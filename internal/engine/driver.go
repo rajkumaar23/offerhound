@@ -240,7 +240,7 @@ func (b *cdpBrowser) typeInto(ctx context.Context, sel, value string) error {
 			return nil
 		}
 		if attempt == 1 {
-			return fmt.Errorf("typed input did not stick (%s) after per-rune AND setter attempts — form would submit empty", b.fieldDiag(ctx, sel))
+			return fmt.Errorf("fill verification failed after per-rune AND setter attempts (%s)", b.fieldDiag(ctx, sel))
 		}
 	}
 	return nil // unreachable: every path above returns
@@ -324,15 +324,30 @@ func (b *cdpBrowser) typeOnce(ctx context.Context, sel, value string) (string, e
 }
 
 // valueStuck reports whether the field actually holds a value after typing.
-// Non-emptiness is the check — page-side formatting transforms (case, masks)
-// must not false-fail it; the observed failure mode was a wholly empty field.
+// Polled over a short window, not read once: an Angular-style re-render can
+// detach the node or momentarily empty it right after the input event, and a
+// single read then false-negatives a value that is present milliseconds
+// later (capitalone 2026-12-16: the field diag said value=nonempty AFTER the
+// instant check said empty — the setter HAD landed). Non-emptiness is the
+// check — page-side formatting transforms (case, masks) must not false-fail
+// it; the observed failure mode was a wholly empty field.
 func (b *cdpBrowser) valueStuck(ctx context.Context, sel string) bool {
-	res, err := b.EvaluateJSON(ctx, fmt.Sprintf(`(() => {
-		const el = document.querySelector(%s);
-		if (!el) return 'gone';
-		return el.value !== '' ? 'stuck' : 'empty';
-	})()`, quote(sel)))
-	return err == nil && res == `"stuck"`
+	for range 10 { // ~2s max; the re-render case resolves in <500ms
+		res, err := b.EvaluateJSON(ctx, fmt.Sprintf(`(() => {
+			const el = document.querySelector(%s);
+			if (!el) return 'gone';
+			return el.value !== '' ? 'stuck' : 'empty';
+		})()`, quote(sel)))
+		if err == nil && res == `"stuck"` {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+	return false
 }
 
 // fieldDiag describes a field's state for error messages — shape only, never
