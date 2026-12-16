@@ -2,6 +2,7 @@ package engine
 
 import (
 	"crypto/sha1"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -76,6 +77,18 @@ func MapOffers(sourceID, cardLabel string, doc []byte, ex *config.Extract, scrap
 				} else {
 					s = ""
 				}
+			case "isoToDate":
+				// RFC3339 end timestamps ("2027-01-01T04:59:59Z") =>
+				// YYYY-MM-DD; anything unparseable yields "".
+				if t, perr := time.Parse(time.RFC3339, s); perr == nil {
+					s = t.UTC().Format("2006-01-02")
+				} else {
+					s = ""
+				}
+			case "rewardSummary":
+				s = rewardSummary(s)
+			case "stripHtml":
+				s = stripHTML(s)
 			case "":
 				// collapse newlines from button labels ("Spend $20,\n earn 500 miles")
 				s = strings.Join(strings.Fields(s), " ")
@@ -186,6 +199,42 @@ func expiresTextToDate(s string) string {
 		return "" // rolled over => invalid calendar date
 	}
 	return t.Format("2006-01-02")
+}
+
+// rewardSummary formats a chase-style offerOptions JSON array into a short
+// reward chip: PERCENTAGE -> "15% cash back", DOLLAR -> "$10 cash back".
+// Multiple options join with ", "; unknown codes fall back to the bare
+// amount; a parse failure yields "" (field omitted, title falls back).
+func rewardSummary(raw string) string {
+	var opts []struct {
+		Code   string  `json:"offerRewardTypeCode"`
+		Amount float64 `json:"offerAmount"`
+	}
+	if err := json.Unmarshal([]byte(raw), &opts); err != nil || len(opts) == 0 {
+		return ""
+	}
+	parts := []string{}
+	for _, o := range opts {
+		switch o.Code {
+		case "PERCENTAGE":
+			parts = append(parts, fmt.Sprintf("%g%% cash back", o.Amount))
+		case "DOLLAR":
+			parts = append(parts, fmt.Sprintf("$%g cash back", o.Amount))
+		default:
+			if o.Amount != 0 {
+				parts = append(parts, fmt.Sprintf("%g", o.Amount))
+			}
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+var htmlTag = regexp.MustCompile(`<[^>]*>`)
+
+// stripHTML degrades the <br><br> paragraphs portals embed in reward copy
+// to plain text with single spaces.
+func stripHTML(s string) string {
+	return strings.Join(strings.Fields(htmlTag.ReplaceAllString(s, " ")), " ")
 }
 
 func mustGet(get func(string) (string, bool), name string) string {

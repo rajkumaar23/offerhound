@@ -98,3 +98,45 @@ func TestGetArrObjectWildcard(t *testing.T) {
 		t.Fatalf("plain array path broken: %s", a.Raw)
 	}
 }
+
+func TestMapOffersChaseTransforms(t *testing.T) {
+	doc := []byte(`{"customerOffers":[{"offers":[
+	  {"offerIdentifier":"FIGG:1","offerStatusName":"SERVED",
+	   "merchantDetails":{"merchantName":"Calvin Klein"},
+	   "offerDetails":{"offerEndTimestamp":"2027-01-01T04:59:59Z",
+	     "offerOptions":[{"offerRewardTypeCode":"PERCENTAGE","offerAmount":15.0}]},
+	   "offerDisplayDetails":{"rewardDescriptionText":"Earn 15% cash back.<br><br>Brand blurb."}},
+	  {"offerIdentifier":"FIGG:2","offerStatusName":"NEW",
+	   "merchantDetails":{"merchantName":"Viator"},
+	   "offerDetails":{"offerEndTimestamp":"2027-01-12T05:00:00Z",
+	     "offerOptions":[{"offerRewardTypeCode":"DOLLAR","offerAmount":10.0}]},
+	   "offerDisplayDetails":{"rewardDescriptionText":"Earn $10."}}
+	]}]}`)
+	ex := &config.Extract{
+		Items:  "customerOffers[0].offers[*]",
+		Status: "eligible",
+		Fields: map[string]config.FieldMap{
+			"merchant":   {Path: "merchantDetails.merchantName"},
+			"rewardText": {Path: "offerDetails.offerOptions", Transform: "rewardSummary"},
+			"notes":      {Path: "offerDisplayDetails.rewardDescriptionText", Transform: "stripHtml"},
+			"expiryDate": {Path: "offerDetails.offerEndTimestamp", Transform: "isoToDate"},
+			"sourceId":   {Path: "offerIdentifier"},
+		},
+	}
+	offers, err := MapOffers("chase", "Prime Visa …9293", doc, ex, time.Unix(0, 0).UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(offers) != 2 {
+		t.Fatalf("want 2 offers, got %d", len(offers))
+	}
+	o0 := offers[0]
+	if o0.RewardText != "15% cash back" || o0.ExpiryDate != "2027-01-01" ||
+		o0.Notes != "Earn 15% cash back. Brand blurb." || o0.SourceID != "FIGG:1" {
+		t.Fatalf("bad chase mapping: %+v", o0)
+	}
+	o1 := offers[1]
+	if o1.RewardText != "$10 cash back" || o1.ExpiryDate != "2027-01-12" {
+		t.Fatalf("bad chase mapping: %+v", o1)
+	}
+}
