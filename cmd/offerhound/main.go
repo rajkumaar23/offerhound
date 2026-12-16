@@ -233,6 +233,14 @@ func cmdSync() *cobra.Command {
 		Use:   "sync [source ...]",
 		Short: "Run source flows and collect offers",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			// Fail before a potentially multi-hour fetch when the push is
+			// guaranteed to 401: --server mode needs a token (flag or env),
+			// and it is only consumed at the very end (client.Ingest).
+			if flagServer != "" && apiToken() == "" {
+				return fmt.Errorf("--server push needs a token but none is set: " +
+					"export OFFERHOUND_TOKEN='<plaintext>' or pass --token; " +
+					"checked up front so a long fetch isn't wasted on a certain 401")
+			}
 			sources, err := loadSources()
 			if err != nil {
 				return err
