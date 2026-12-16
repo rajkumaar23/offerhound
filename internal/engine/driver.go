@@ -7,6 +7,7 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/chromedp/cdproto/cdp"
@@ -206,8 +207,41 @@ func (b *cdpBrowser) Fill(ctx context.Context, sel, jsPath, value string) error 
 }
 
 // typeInto focuses an existing input and types value char-by-char with
-// human-ish delays. Returns nil (no-op) when the element is absent.
+// human-ish delays. Returns nil (no-op) when the element is absent — login
+// flows rely on that for their already-signed-in branch. When the element IS
+// present, the typed value is verified to have stuck: a field that silently
+// stays empty is how a form gets submitted blank (observed on the capitalone
+// sign-in 2026-12-16 — both fields read "This field is required" after the
+// flow reported success). One retry, then a loud error.
 func (b *cdpBrowser) typeInto(ctx context.Context, sel, value string) error {
+	for attempt := range 2 {
+		if attempt > 0 {
+			humanPause(400, 900) // let a hydrating page settle before re-trying
+		}
+		state, err := b.typeOnce(ctx, sel, value)
+		if err != nil {
+			return err
+		}
+		if state == "missing" {
+			return nil // element absent: legitimate no-op
+		}
+		if state == "typed" && b.valueStuck(ctx, sel) {
+			return nil
+		}
+		if attempt == 1 {
+			if state == "unfocused" {
+				return fmt.Errorf("field would not hold focus after retry")
+			}
+			return fmt.Errorf("typed value did not stick after retry (form would submit empty)")
+		}
+	}
+	return nil // unreachable: every path above returns
+}
+
+// typeOnce performs one focus+clear+type attempt. Returns "missing" when the
+// element is absent, "unfocused" when focus could not be held, "typed" after
+// the full value was inserted.
+func (b *cdpBrowser) typeOnce(ctx context.Context, sel, value string) (string, error) {
 	focus := fmt.Sprintf(`(() => {
 		const el = document.querySelector(%s);
 		if (!el) return 'missing';
@@ -224,9 +258,13 @@ func (b *cdpBrowser) typeInto(ctx context.Context, sel, value string) error {
 	res, err := b.EvaluateJSON(ctx, focus)
 	// Type ONLY when focus is provably ours: Input.insertText lands in
 	// whatever element holds focus, so a stale selector must never type a
-	// password into the username box. Anything but 'ok' => silent no-op.
-	if err != nil || res != `"ok"` {
-		return err
+	// password into the username box. Anything but 'ok' is the caller's call
+	// (no-op or retry), never typed-into.
+	if err != nil {
+		return "", err
+	}
+	if res != `"ok"` {
+		return strings.Trim(res, `"`), nil // "missing" / "unfocused"
 	}
 	humanPause(350, 800) // "read the page" before touching the field
 	for _, r := range value {
@@ -234,7 +272,7 @@ func (b *cdpBrowser) typeInto(ctx context.Context, sel, value string) error {
 			_, err := cdp.Call(actx, t, input.InsertText, input.InsertTextParams{Text: string(r)})
 			return err
 		})); err != nil {
-			return err
+			return "", err
 		}
 		humanPause(45, 140)
 	}
@@ -245,7 +283,19 @@ func (b *cdpBrowser) typeInto(ctx context.Context, sel, value string) error {
 		el.dispatchEvent(new Event('change', {bubbles: true}));
 		return 'ok';
 	})()`, quote(sel)))
-	return nil
+	return "typed", nil
+}
+
+// valueStuck reports whether the field actually holds a value after typing.
+// Non-emptiness is the check — page-side formatting transforms (case, masks)
+// must not false-fail it; the observed failure mode was a wholly empty field.
+func (b *cdpBrowser) valueStuck(ctx context.Context, sel string) bool {
+	res, err := b.EvaluateJSON(ctx, fmt.Sprintf(`(() => {
+		const el = document.querySelector(%s);
+		if (!el) return 'gone';
+		return el.value !== '' ? 'stuck' : 'empty';
+	})()`, quote(sel)))
+	return err == nil && res == `"stuck"`
 }
 
 // humanPause sleeps a random span to break up machine-timed interactions.
