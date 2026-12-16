@@ -113,7 +113,7 @@ func TestMapOffersChaseTransforms(t *testing.T) {
 	   "offerDisplayDetails":{"rewardDescriptionText":"Earn $10."}}
 	]}]}`)
 	ex := &config.Extract{
-		Items:  "customerOffers[0].offers[*]",
+		Items:  "customerOffers.0.offers[*]",
 		Status: "eligible",
 		Fields: map[string]config.FieldMap{
 			"merchant":   {Path: "merchantDetails.merchantName"},
