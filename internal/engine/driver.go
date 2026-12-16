@@ -232,7 +232,7 @@ func (b *cdpBrowser) typeInto(ctx context.Context, sel, value string) error {
 			if state == "unfocused" {
 				return fmt.Errorf("field would not hold focus after retry")
 			}
-			return fmt.Errorf("typed value did not stick after retry (form would submit empty)")
+			return fmt.Errorf("typed input did not stick (%s) after retry — form would submit empty", b.fieldDiag(ctx, sel))
 		}
 	}
 	return nil // unreachable: every path above returns
@@ -242,6 +242,11 @@ func (b *cdpBrowser) typeInto(ctx context.Context, sel, value string) error {
 // element is absent, "unfocused" when focus could not be held, "typed" after
 // the full value was inserted.
 func (b *cdpBrowser) typeOnce(ctx context.Context, sel, value string) (string, error) {
+	// "Read the page" BEFORE touching the field: a pause AFTER focusing hands
+	// the page a window to move focus, and Input.insertText then lands in
+	// whatever holds focus (or nowhere) — the capitalone sign-in failure of
+	// 2026-12-16 typed twice into a provably-focused field that stayed empty.
+	humanPause(350, 800)
 	focus := fmt.Sprintf(`(() => {
 		const el = document.querySelector(%s);
 		if (!el) return 'missing';
@@ -266,7 +271,6 @@ func (b *cdpBrowser) typeOnce(ctx context.Context, sel, value string) (string, e
 	if res != `"ok"` {
 		return strings.Trim(res, `"`), nil // "missing" / "unfocused"
 	}
-	humanPause(350, 800) // "read the page" before touching the field
 	for _, r := range value {
 		if err := chromedp.Do(b.tab, chromedp.Func(func(actx context.Context, t *chromedp.Target) error {
 			_, err := cdp.Call(actx, t, input.InsertText, input.InsertTextParams{Text: string(r)})
@@ -296,6 +300,28 @@ func (b *cdpBrowser) valueStuck(ctx context.Context, sel string) bool {
 		return el.value !== '' ? 'stuck' : 'empty';
 	})()`, quote(sel)))
 	return err == nil && res == `"stuck"`
+}
+
+// fieldDiag describes a field's state for error messages — shape only, never
+// credential content: readOnly/disabled, empty-vs-nonempty, where focus sits,
+// and whether some OTHER input picked up the text (focus bounced mid-type).
+func (b *cdpBrowser) fieldDiag(ctx context.Context, sel string) string {
+	res, err := b.EvaluateJSON(ctx, fmt.Sprintf(`(() => {
+		const el = document.querySelector(%s);
+		if (!el) return 'element gone';
+		const ae = document.activeElement;
+		const others = [...document.querySelectorAll('input')]
+			.filter(i => i !== el && i.value !== '')
+			.map(i => i.id || i.name || i.type);
+		return 'readOnly=' + el.readOnly + ' disabled=' + el.disabled +
+			' value=' + (el.value === '' ? 'empty' : 'nonempty') +
+			' activeElement=' + (ae ? (ae.id || ae.tagName) : 'none') +
+			' textLandedIn=' + (others.length ? others.join(',') : 'nowhere');
+	})()`, quote(sel)))
+	if err != nil || res == "" {
+		return "diag unavailable"
+	}
+	return strings.Trim(res, `"`)
 }
 
 // humanPause sleeps a random span to break up machine-timed interactions.
