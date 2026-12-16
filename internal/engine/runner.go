@@ -143,6 +143,17 @@ func (r *Runner) fetchExtract(ctx context.Context, f *config.FetchAPISpec, vars 
 	if err != nil {
 		return fmt.Errorf("url template: %w", err)
 	}
+	// Header values template exactly like the URL: per-item vars make
+	// per-account gateway headers possible (chase offers path-params
+	// scoping, 2026-12-16). Plain values with no {{}} render unchanged.
+	headers := make(map[string]string, len(f.Headers))
+	for k, v := range f.Headers {
+		rv, terr := renderTemplate(v, vars)
+		if terr != nil {
+			return fmt.Errorf("header %s template: %w", k, terr)
+		}
+		headers[k] = rv
+	}
 	cursor := ""
 	pages := 0
 	gave429Retry := false
@@ -156,7 +167,7 @@ func (r *Runner) fetchExtract(ctx context.Context, f *config.FetchAPISpec, vars 
 			}
 			pageURL += sep + f.Paginate.CursorParam + "=" + url.QueryEscape(cursor)
 		}
-		body, status, retryAfter, err := r.fetch(ctx, pageURL, f.Headers)
+		body, status, retryAfter, err := r.fetch(ctx, pageURL, headers)
 		if err != nil {
 			return err
 		}
