@@ -216,9 +216,20 @@ func (b *cdpBrowser) Fill(ctx context.Context, sel, jsPath, value string) error 
 func (b *cdpBrowser) typeInto(ctx context.Context, sel, value string) error {
 	for attempt := range 2 {
 		if attempt > 0 {
-			humanPause(400, 900) // let a hydrating page settle before re-trying
+			humanPause(400, 900) // let the page settle before the fallback path
 		}
-		state, err := b.typeOnce(ctx, sel, value)
+		var state string
+		var err error
+		if attempt == 0 {
+			state, err = b.typeOnce(ctx, sel, value) // per-rune insertText: human-like
+		} else {
+			// Fallback: native-setter + events — the mechanism the engine
+			// used before 2026-11-26 (8603419), proven on the portals in
+			// use, and immune to browsers that ACCEPT Input.insertText but
+			// discard its text (worker system Chrome, 2026-12-16: focus
+			// intact, field empty, insertText error-free both attempts).
+			state, err = b.setterFill(ctx, sel, value)
+		}
 		if err != nil {
 			return err
 		}
@@ -229,13 +240,35 @@ func (b *cdpBrowser) typeInto(ctx context.Context, sel, value string) error {
 			return nil
 		}
 		if attempt == 1 {
-			if state == "unfocused" {
-				return fmt.Errorf("field would not hold focus after retry")
-			}
-			return fmt.Errorf("typed input did not stick (%s) after retry — form would submit empty", b.fieldDiag(ctx, sel))
+			return fmt.Errorf("typed input did not stick (%s) after per-rune AND setter attempts — form would submit empty", b.fieldDiag(ctx, sel))
 		}
 	}
 	return nil // unreachable: every path above returns
+}
+
+// setterFill writes the value via the native value-setter + input/change
+// events — pure DOM JS, no Input-domain dependency. This is the jsPath
+// fill mechanism and the pre-2026-11-26 selector-fill mechanism.
+func (b *cdpBrowser) setterFill(ctx context.Context, sel, value string) (string, error) {
+	expr := fmt.Sprintf(`(() => {
+		const el = document.querySelector(%s);
+		if (!el) return 'missing';
+		const setter = Object.getOwnPropertyDescriptor(
+			el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype,
+			'value').set;
+		setter.call(el, %s);
+		el.dispatchEvent(new Event('input', {bubbles: true}));
+		el.dispatchEvent(new Event('change', {bubbles: true}));
+		return 'ok';
+	})()`, quote(sel), quote(value))
+	res, err := b.EvaluateJSON(ctx, expr)
+	if err != nil {
+		return "", err
+	}
+	if res != `"ok"` {
+		return strings.Trim(res, `"`), nil // "missing"
+	}
+	return "typed", nil
 }
 
 // typeOnce performs one focus+clear+type attempt. Returns "missing" when the
@@ -310,8 +343,12 @@ func (b *cdpBrowser) fieldDiag(ctx context.Context, sel string) string {
 		const el = document.querySelector(%s);
 		if (!el) return 'element gone';
 		const ae = document.activeElement;
+		// checkbox/radio .value is a fixed attribute ('on'), never typed
+		// text — scanning them false-flagged the Remember-Me box (capitalone
+		// omni-checkbox-1, 2026-12-16). Text-ish types only.
 		const others = [...document.querySelectorAll('input')]
-			.filter(i => i !== el && i.value !== '')
+			.filter(i => i !== el && i.value !== '' &&
+				['text', 'password', 'email', 'search', 'tel', 'url', 'number'].includes(i.type))
 			.map(i => i.id || i.name || i.type);
 		return 'readOnly=' + el.readOnly + ' disabled=' + el.disabled +
 			' value=' + (el.value === '' ? 'empty' : 'nonempty') +
