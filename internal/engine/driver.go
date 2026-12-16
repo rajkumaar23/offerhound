@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/remote"
 	"github.com/rajkumaar23/offerhound/internal/config"
@@ -58,7 +60,6 @@ func launch(b config.BrowserConfig) (Browser, error) {
 	}
 	opts := append(chromedp.DefaultExecAllocatorOptions[:0],
 		chromedp.UserDataDir(profile),
-		chromedp.Flag("disable-blink-features", "AutomationControlled"),
 		chromedp.Flag("no-default-browser-check", true),
 		chromedp.Flag("no-first-run", true),
 	)
@@ -107,6 +108,22 @@ func (b *cdpBrowser) ensureTab(ctx context.Context) error {
 	}
 	b.tab, b.cancel = chromedp.NewContext(b.alloc)
 	b.tabOnce = true
+	// Hide navigator.webdriver before any page script runs. Chrome 159+
+	// rejects --disable-blink-features=AutomationControlled with a visible
+	// "not supported" error, so the flag alone no longer hides automation;
+	// the per-document JS override works on every version. (firefly-bridge
+	// runs the same override — its copy is a no-op bug: it builds the
+	// ActionFunc and drops it; execute via cdp.Call like the engine's
+	// other cdproto commands.)
+	if _, err := chromedp.Run(b.tab, chromedp.Func(func(actx context.Context, t *chromedp.Target) error {
+		_, err := cdp.Call(actx, t, page.AddScriptToEvaluateOnNewDocument,
+			page.AddScriptToEvaluateOnNewDocumentParams{
+				Source: "Object.defineProperty(navigator, 'webdriver', { get: () => false, });",
+			})
+		return err
+	})); err != nil {
+		return err
+	}
 	return nil
 }
 
