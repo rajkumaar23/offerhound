@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/url"
+	"os"
 	"strings"
 	"text/template"
 	"time"
@@ -78,11 +79,20 @@ func (r *Runner) Run(ctx context.Context) Result {
 	}
 	lim := newLimiter(r.Source.RateLimit)
 	saved := map[string][]byte{}
+	totalSteps := 0
+	for _, s := range r.Source.Offers {
+		if s.FetchAPI != nil {
+			totalSteps++
+		}
+	}
+	doneSteps := 0
 	for i, s := range r.Source.Offers {
 		f := s.FetchAPI
 		if f == nil {
 			continue
 		}
+		doneSteps++
+		r.logf("offers[%d/%d] %s...", doneSteps, totalSteps, f.Name)
 		if err := lim.acquire(); err != nil {
 			res.Err = err
 			return res
@@ -211,6 +221,11 @@ func (r *Runner) fetchExtract(ctx context.Context, f *config.FetchAPISpec, vars 
 				r.enrichDetails(ctx, f, vars, offers, lim)
 			}
 			res.Offers = append(res.Offers, offers...)
+			cardCtx := ""
+			if lbl, ok := vars["cardLabel"].(string); ok && lbl != "" {
+				cardCtx = " (" + lbl + ")"
+			}
+			r.logf("%s%s: page %d done, %d offers", f.Name, cardCtx, pages, len(offers))
 		}
 		if f.Paginate == nil || pages >= f.Paginate.MaxPages {
 			return nil
@@ -231,6 +246,72 @@ func (r *Runner) fetchExtract(ctx context.Context, f *config.FetchAPISpec, vars 
 
 func escapeQuotes(s string) string {
 	return strings.ReplaceAll(s, "'", `\u0027`)
+}
+
+// isTTY reports whether w is a character device (interactive terminal).
+// Progress bars redraw with \r — noise in cron logs — so non-TTY writers
+// get sparse lines instead.
+func isTTY(w io.Writer) bool {
+	f, ok := w.(*os.File)
+	if !ok {
+		return false
+	}
+	st, err := f.Stat()
+	return err == nil && st.Mode()&os.ModeCharDevice != 0
+}
+
+// progress renders per-fetch progress: a bar redrawn in place on a terminal,
+// sparse lines otherwise. Labels and counts only — values (credentials)
+// never reach the log.
+func (r *Runner) progress(label string, done, total int) {
+	if r.Log == nil || total <= 0 {
+		return
+	}
+	if isTTY(r.Log) {
+		const width = 24
+		filled := done * width / total
+		if filled > width {
+			filled = width
+		}
+		fmt.Fprintf(r.Log, "\r[%s] %s %s %d/%d", r.Source.ID, label,
+			strings.Repeat("█", filled)+strings.Repeat("░", width-filled), done, total)
+		return
+	}
+	step := max(1, total/4)
+	if done == total || done%step == 0 {
+		r.logf("%s: %d/%d", label, done, total)
+	}
+}
+
+// stepDesc names a step for progress logs — targets (URLs, selectors) only,
+// never values: fill values can be credentials.
+func stepDesc(s *config.Step) string {
+	pick := func(a, b string) string {
+		if a != "" {
+			return a
+		}
+		return b
+	}
+	switch {
+	case s.Navigate != nil:
+		return "navigate " + *s.Navigate
+	case s.WaitSelector != nil:
+		return "waitSelector " + pick(s.WaitSelector.Selector, s.WaitSelector.JSPath)
+	case s.WaitNotVis != nil:
+		return "waitNotVisible " + pick(s.WaitNotVis.Selector, s.WaitNotVis.JSPath)
+	case s.Click != nil:
+		return "click " + pick(s.Click.Selector, s.Click.JSPath)
+	case s.Fill != nil:
+		return "fill " + pick(s.Fill.Selector, s.Fill.JSPath)
+	case s.Sleep > 0:
+		return "sleep " + s.Sleep.Dur().String()
+	case s.Reload != nil:
+		return "reload"
+	case s.Human != nil:
+		return "human prompt"
+	default:
+		return "step"
+	}
 }
 
 func (r *Runner) fetch(ctx context.Context, u string, headers map[string]string) (body string, status int, retryAfter string, err error) {
@@ -308,6 +389,7 @@ func (r *Runner) probe(ctx context.Context) (bool, error) {
 
 func (r *Runner) runSteps(ctx context.Context, steps []config.Step) error {
 	for i, s := range steps {
+		r.logf("step: %s", stepDesc(&s))
 		switch {
 		case s.Navigate != nil:
 			if err := r.Browser.Navigate(ctx, *s.Navigate); err != nil {

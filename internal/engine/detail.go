@@ -2,7 +2,9 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -24,7 +26,18 @@ func (r *Runner) enrichDetails(ctx context.Context, f *config.FetchAPISpec, vars
 		}
 		byID[id] = append(byID[id], &offers[i])
 	}
-	for id, group := range byID {
+	ids := make([]string, 0, len(byID))
+	for id := range byID {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids) // stable order => stable progress counts
+	if isTTY(r.Log) && len(ids) > 0 {
+		defer fmt.Fprintln(r.Log, "") // end the bar line on every exit path
+	}
+	label := f.Name + " details"
+	for i, id := range ids {
+		group := byID[id]
+		r.progress(label, i+1, len(ids))
 		dvars := make(map[string]any, len(vars)+1)
 		for k, v := range vars {
 			dvars[k] = v
