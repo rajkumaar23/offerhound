@@ -7,11 +7,8 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
-	"github.com/chromedp/cdproto/cdp"
-	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/chromedp"
 	"github.com/chromedp/chromedp/remote"
 	"github.com/rajkumaar23/offerhound/internal/config"
@@ -265,8 +262,8 @@ func (b *cdpBrowser) setterFill(ctx context.Context, sel, value string) (string,
 	if err != nil {
 		return "", err
 	}
-	if res != `"ok"` {
-		return strings.Trim(res, `"`), nil // "missing"
+	if res != "ok" { // raw string — see typeOnce's note on EvaluateJSON
+		return res, nil // "missing"
 	}
 	return "typed", nil
 }
@@ -301,14 +298,23 @@ func (b *cdpBrowser) typeOnce(ctx context.Context, sel, value string) (string, e
 	if err != nil {
 		return "", err
 	}
-	if res != `"ok"` {
-		return strings.Trim(res, `"`), nil // "missing" / "unfocused"
+	// NOTE: EvaluateJSON returns RAW strings — chromedp's Evaluate[string]
+	// json.Unmarshals the CDP result, quotes stripped — so compare against
+	// raw "ok". The quoted `"ok"` form used from v0.9.2 on never matched:
+	// typing was skipped entirely and the "did not stick" errors were the
+	// comparison failing, not the field staying empty.
+	if res != "ok" {
+		return res, nil // "missing" / "unfocused"
 	}
+	// Real key events, element-targeted — chromedp.SendKeys (Input key
+	// events), the mechanism firefly-bridge has typed bank credentials
+	// through on this same worker for months. It re-focuses the element per
+	// key (no stale-focus drift), and at jittered pace reads as human typing
+	// to behavioral filters — instant .value= writes are the bot tell.
+	// (Input.insertText, the 2026-11-26 choice, was silently discarded by
+	// Chrome 159 headful: accepted, no error, text nowhere.)
 	for _, r := range value {
-		if err := chromedp.Do(b.tab, chromedp.Func(func(actx context.Context, t *chromedp.Target) error {
-			_, err := cdp.Call(actx, t, input.InsertText, input.InsertTextParams{Text: string(r)})
-			return err
-		})); err != nil {
+		if err := chromedp.Do(b.tab, chromedp.SendKeys(sel, string(r))); err != nil {
 			return "", err
 		}
 		humanPause(45, 140)
@@ -338,7 +344,7 @@ func (b *cdpBrowser) valueStuck(ctx context.Context, sel string) bool {
 			if (!el) return 'gone';
 			return el.value !== '' ? 'stuck' : 'empty';
 		})()`, quote(sel)))
-		if err == nil && res == `"stuck"` {
+		if err == nil && res == "stuck" { // raw string — see typeOnce's note
 			return true
 		}
 		select {
@@ -373,7 +379,7 @@ func (b *cdpBrowser) fieldDiag(ctx context.Context, sel string) string {
 	if err != nil || res == "" {
 		return "diag unavailable"
 	}
-	return strings.Trim(res, `"`)
+	return res // raw string — nothing to unquote
 }
 
 // humanPause sleeps a random span to break up machine-timed interactions.
