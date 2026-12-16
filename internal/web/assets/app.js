@@ -243,3 +243,7 @@ $("#humanSheet").onclick = (e) => { if (e.target.id === "humanSheet") $("#humanS
 renderUsers().then(renderAll);
 setInterval(pollHuman, 5000);
 setInterval(renderSources, 30000);
+
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
+}

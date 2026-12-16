@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -216,5 +217,52 @@ func TestNoRemoteIconsInjectsConfig(t *testing.T) {
 	resp, _ = http.Get(hs.URL + "/")
 	if body = mustRead(resp); !strings.Contains(body, `"remoteIcons":false`) {
 		t.Fatal("--no-remote-icons must flip the page config")
+	}
+}
+
+func TestPWAAssetsServed(t *testing.T) {
+	s := newTestStore(t)
+	srv := httptest.NewServer(New(s, "").Handler())
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/sw.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		t.Fatalf("sw.js: %d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "text/javascript" {
+		t.Fatalf("sw.js content-type: %q", ct)
+	}
+	if cc := resp.Header.Get("Cache-Control"); cc != "no-cache" {
+		t.Fatalf("sw.js cache-control: %q", cc)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	if !bytes.Contains(body, []byte("oh-shell")) {
+		t.Fatal("sw.js body looks wrong")
+	}
+
+	resp2, err := http.Get(srv.URL + "/assets/manifest.webmanifest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp2.Body.Close()
+	if resp2.StatusCode != 200 {
+		t.Fatalf("manifest: %d", resp2.StatusCode)
+	}
+	if ct := resp2.Header.Get("Content-Type"); ct != "application/manifest+json" {
+		t.Fatalf("manifest content-type: %q", ct)
+	}
+
+	resp3, err := http.Get(srv.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp3.Body.Close()
+	home, _ := io.ReadAll(resp3.Body)
+	if !bytes.Contains(home, []byte(`rel="manifest"`)) {
+		t.Fatal("index.html does not reference the manifest")
 	}
 }

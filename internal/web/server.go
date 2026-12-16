@@ -77,6 +77,7 @@ func (sv *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /{$}", sv.pageIndex)
 	mux.HandleFunc("GET /favicon.ico", sv.serveMascot)
 	mux.HandleFunc("GET /assets/{name}", sv.serveAsset)
+	mux.HandleFunc("GET /sw.js", sv.serveSW) // root scope for the service worker
 	mux.HandleFunc("GET /api/users", sv.apiUsers)
 	mux.HandleFunc("GET /api/search", sv.apiSearch)
 	mux.HandleFunc("GET /api/sources", sv.apiSources)
@@ -131,6 +132,19 @@ func (sv *Server) serveMascot(w http.ResponseWriter, r *http.Request) {
 	w.Write(b)
 }
 
+// serveSW serves the service worker at the ROOT path so its scope covers
+// the whole app. no-cache: browsers must see a changed sw.js to update.
+func (sv *Server) serveSW(w http.ResponseWriter, r *http.Request) {
+	b, err := static.ReadFile("assets/sw.js")
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", "text/javascript")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Write(b)
+}
+
 func (sv *Server) serveAsset(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if strings.Contains(name, "..") {
@@ -146,6 +160,8 @@ func (sv *Server) serveAsset(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/css")
 	} else if strings.HasSuffix(name, ".js") {
 		w.Header().Set("Content-Type", "text/javascript")
+	} else if strings.HasSuffix(name, ".webmanifest") {
+		w.Header().Set("Content-Type", "application/manifest+json")
 	}
 	w.Write(b)
 }
