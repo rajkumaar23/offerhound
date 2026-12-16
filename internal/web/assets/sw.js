@@ -8,7 +8,7 @@
  * register — the UI shows scrape/sync timestamps, so staleness stays
  * honest); everything else network-only.
  */
-const VERSION = "v0.9.0";
+const VERSION = "v0.9.1";
 const SHELL_CACHE = "oh-shell-" + VERSION;
 const API_CACHE = "oh-api-" + VERSION;
 const FONT_CACHE = "oh-fonts-" + VERSION;

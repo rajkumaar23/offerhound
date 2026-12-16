@@ -161,3 +161,11 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 96px; }
   .sheet-inner { max-width: none; border-radius: 18px 18px 0 0; padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
   .sheet-grab { display: block; width: 40px; height: 4px; background: var(--border); border-radius: 2px; margin: 8px auto 4px; }
 }
+
+/* iOS Safari (and some Android browsers) zoom the whole page when a form
+   control with font-size < 16px gets focus. On touch pointers every input
+   goes to 16px so focus never triggers the pinch-zoom; desktop keeps the
+   compact 14/15px sizes. */
+@media (pointer: coarse) {
+  input, textarea { font-size: 16px; }
+}

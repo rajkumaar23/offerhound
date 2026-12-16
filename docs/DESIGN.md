@@ -292,6 +292,8 @@ pattern (token-authed local POST /api/ingest) so external collectors
 - `Needs you` card with screenshot + OTP form (the 2FA flow above).
 - PWA manifest + offline shell (stale data still useful at the register where
   reception dies; freshness shown honestly, never hidden).
+- Touch devices (`pointer: coarse`) render inputs at ≥16px — below that,
+  iOS Safari zooms the whole page on focus, which wrecks the layout mid-search.
 
 ## 7. Security posture
 
