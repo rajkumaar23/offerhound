@@ -34,14 +34,30 @@ function daysLeft(iso) {
   return Math.floor((new Date(iso + "T23:59:59Z") - Date.now()) / 86400000);
 }
 
-/* Merchant logo served + cached by our own server (/api/logo), so the
-   browser never contacts a third-party icon CDN. The server normalizes the
-   vendor key, downloads the issuer's logo URL once on a cache miss, and
-   serves it from then on. 404s self-remove; unknown brands just show text. */
-function merchantIcon(m) {
+/* Vendor identity block: the server-cached logo (/api/logo) layered over a
+   deterministic monogram, so every card reads as a recognizable vendor even
+   when the issuer publishes no logo URL. Monogram color is hashed from the
+   merchant name (stable per vendor); a real logo, when present, covers it.
+   The logo is fetched from our own server (never a third-party icon CDN) and
+   self-removes on 404, revealing the monogram beneath. */
+function initials(name) {
+  const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return "?";
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[1][0]).toUpperCase();
+}
+function monoColor(name) {
+  let h = 0;
+  for (let i = 0; i < name.length; i++) h = (h * 31 + name.charCodeAt(i)) >>> 0;
+  return `hsl(${h % 360} 52% 42%)`;
+}
+function avatar(m) {
   const name = String(m || "").trim();
   if (!name) return "";
-  return `<img class="micon" src="/api/logo?vendor=${encodeURIComponent(name)}" alt="" loading="lazy" onerror="this.remove()">`;
+  return `<span class="avatar" style="--mono:${monoColor(name)}">` +
+    `<span class="mono">${esc(initials(name))}</span>` +
+    `<img class="logo" src="/api/logo?vendor=${encodeURIComponent(name)}" alt="" loading="lazy" onerror="this.remove()">` +
+    `</span>`;
 }
 
 function groupOffers(offers) {
@@ -94,8 +110,7 @@ async function renderResults() {
     const expiring = dl !== null && dl <= 7;
     const hasNotes = g.cards.some((c) => c.notes);
     return `<button class="offer" data-i="${i}">
-      <div class="row1"><span class="merchant">${merchantIcon(g.merchant)}${esc(g.merchant)}</span></div>
-      <div class="reward">${esc(g.rewardText)}</div>
+      <div class="head">${avatar(g.merchant)}<span class="headtext"><span class="merchant">${esc(g.merchant)}</span><span class="reward">${esc(g.rewardText)}</span></span></div>
       <div class="sub">${g.description ? esc(g.description) : ""}</div>
       <div class="cards">${g.cards.map((c) =>
         `<span class="cardchip${c.status === "enrolled" ? " added" : ""}">${esc(c.cardLabel || "default")}</span>`).join("")}</div>
@@ -123,7 +138,7 @@ function openSheet(g) {
     </div>`;
   }).join("");
   $("#sheetBody").innerHTML = `
-    <h2>${esc(g.merchant)} <span style="color:var(--accent-hi)">${esc(g.rewardText)}</span></h2>
+    <div class="sheet-head">${avatar(g.merchant)}<h2>${esc(g.merchant)} <span style="color:var(--accent-hi)">${esc(g.rewardText)}</span></h2></div>
     <div class="sub">${esc(g.source)}${g.channel ? " · " + esc(g.channel) : ""}</div>
     ${g.description ? `<h3>Description</h3><div class="notes">${esc(g.description)}</div>` : ""}
     <h3>On your cards (${g.cards.length})</h3>${perCard}
