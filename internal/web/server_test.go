@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/rajkumaar23/offerhound/internal/store"
@@ -264,5 +265,68 @@ func TestPWAAssetsServed(t *testing.T) {
 	home, _ := io.ReadAll(resp3.Body)
 	if !bytes.Contains(home, []byte(`rel="manifest"`)) {
 		t.Fatal("index.html does not reference the manifest")
+	}
+}
+
+func TestLogoFetchCacheAndMiss(t *testing.T) {
+	s := newTestStore(t)
+	srv := httptest.NewServer(New(s, "tok123").Handler())
+	defer srv.Close()
+
+	// Fake issuer CDN serving a tiny PNG and counting hits.
+	var hits int32
+	cdn := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write([]byte("\x89PNG\r\n\x1a\n"))
+	}))
+	defer cdn.Close()
+
+	body := `{"user":"amy","source":"c1","complete":true,"offers":[
+	  {"id":"a","merchant":"Chewy","imageURL":"` + cdn.URL + `/logo.png"}]}`
+	resp := post(t, srv.URL+"/api/ingest", "tok123", body)
+	if resp.StatusCode != 200 {
+		t.Fatalf("ingest: %d", resp.StatusCode)
+	}
+	resp.Body.Close()
+
+	// First fetch: cache miss -> download from the issuer -> serve.
+	resp, err := http.Get(srv.URL + "/api/logo?vendor=chewy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != 200 {
+		t.Fatalf("logo: want 200, got %d", resp.StatusCode)
+	}
+	if ct := resp.Header.Get("Content-Type"); ct != "image/png" {
+		t.Fatalf("logo content-type: %q", ct)
+	}
+	blob, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if len(blob) == 0 {
+		t.Fatal("logo body empty")
+	}
+	if atomic.LoadInt32(&hits) != 1 {
+		t.Fatalf("issuer hits after first fetch: %d, want 1", hits)
+	}
+
+	// Second fetch: served from cache, issuer not re-hit.
+	resp, err = http.Get(srv.URL + "/api/logo?vendor=chewy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if atomic.LoadInt32(&hits) != 1 {
+		t.Fatalf("issuer re-hit on cache hit: %d", hits)
+	}
+
+	// Unknown vendor: 404 (no logo source anywhere in the wallet).
+	resp, err = http.Get(srv.URL + "/api/logo?vendor=nobody")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 404 {
+		t.Fatalf("unknown vendor: want 404, got %d", resp.StatusCode)
 	}
 }

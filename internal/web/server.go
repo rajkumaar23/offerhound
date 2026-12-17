@@ -22,6 +22,8 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -83,6 +85,7 @@ func (sv *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/sources", sv.apiSources)
 	mux.HandleFunc("GET /api/banks", sv.apiSources) // DEPRECATED alias (one release)
 	mux.HandleFunc("GET /api/human", sv.apiHumanPending)
+	mux.HandleFunc("GET /api/logo", sv.apiLogo)
 	// reads that carry secrets: token-gated
 	mux.HandleFunc("GET /api/human/answers", sv.authWrite(sv.apiHumanAnswers))
 	// writes: token-gated — EXCEPT the human answer post (see below)
@@ -378,6 +381,72 @@ func (sv *Server) apiHumanAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	jsonOut(w, map[string]any{"ok": true})
+}
+
+// apiLogo serves a merchant logo cached in the store. On a cache miss it
+// downloads the offer's image_url (an issuer-provided CDN URL) exactly once,
+// stores it, and serves it from then on — so the browser never contacts a
+// third-party icon host and repeat views cost nothing.
+func (sv *Server) apiLogo(w http.ResponseWriter, r *http.Request) {
+	vendor := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("vendor")))
+	if vendor == "" || len(vendor) > 120 {
+		http.NotFound(w, r)
+		return
+	}
+	contentType, data, ok, err := sv.Store.GetLogo(vendor)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	if !ok {
+		imageURL, err := sv.Store.ImageURLForVendor(vendor)
+		if err != nil {
+			http.Error(w, err.Error(), 500)
+			return
+		}
+		if imageURL == "" {
+			http.NotFound(w, r) // no logo source for this vendor
+			return
+		}
+		ct, blob, dlErr := downloadLogo(imageURL)
+		if dlErr != nil {
+			http.NotFound(w, r) // fetch failed; don't cache a failure
+			return
+		}
+		contentType, data = ct, blob
+		_ = sv.Store.SaveLogo(vendor, contentType, data) // best-effort; still serve the bytes
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", "public, max-age=604800") // logos are stable
+	w.Write(data)
+}
+
+// downloadLogo fetches a vendor logo over http(s) with a timeout and a hard
+// size bound. The URL comes from issuer offer data (trusted), but we still
+// reject non-image bodies and cap the read so a hostile or oversized response
+// cannot exhaust server memory.
+func downloadLogo(rawURL string) (contentType string, data []byte, err error) {
+	if !strings.HasPrefix(rawURL, "http://") && !strings.HasPrefix(rawURL, "https://") {
+		return "", nil, errors.New("unsupported URL scheme")
+	}
+	client := &http.Client{Timeout: 10 * time.Second}
+	resp, err := client.Get(rawURL)
+	if err != nil {
+		return "", nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", nil, fmt.Errorf("logo fetch status %d", resp.StatusCode)
+	}
+	ct := resp.Header.Get("Content-Type")
+	if !strings.HasPrefix(ct, "image/") {
+		return "", nil, errors.New("response is not an image")
+	}
+	data, err = io.ReadAll(io.LimitReader(resp.Body, 2<<20)) // 2 MB cap
+	if err != nil {
+		return "", nil, err
+	}
+	return ct, data, nil
 }
 
 func atoiDefault(s string, def int) int {

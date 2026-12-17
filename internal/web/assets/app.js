@@ -34,22 +34,14 @@ function daysLeft(iso) {
   return Math.floor((new Date(iso + "T23:59:59Z") - Date.now()) / 86400000);
 }
 
-/* simpleicons.org slug heuristic: "Whole Foods In-Store" -> wholefoods.
-   404s self-remove; unknown brands just show text. */
+/* Merchant logo served + cached by our own server (/api/logo), so the
+   browser never contacts a third-party icon CDN. The server normalizes the
+   vendor key, downloads the issuer's logo URL once on a cache miss, and
+   serves it from then on. 404s self-remove; unknown brands just show text. */
 function merchantIcon(m) {
-  if ((window.OFFERHOUND || {}).remoteIcons === false) return ""; // --no-remote-icons
-  // Strip noise words to a FIXPOINT: one pass can re-form a stripped word
-  // from surrounding characters ("inin-store" + leftover "nline" ->
-  // "online"), which is exactly what single-pass sanitization misses.
-  let slug = String(m || "").toLowerCase();
-  let prev;
-  do {
-    prev = slug;
-    slug = slug.replace(/\b(in[- ]store|online|in[- ]app|store|official)\b/g, "");
-  } while (slug !== prev);
-  slug = slug.replace(/[^a-z0-9]/g, "");
-  if (!slug || slug.length < 3) return "";
-  return `<img class="micon" src="https://cdn.simpleicons.org/${slug}" alt="" loading="lazy" onerror="this.remove()">`;
+  const name = String(m || "").trim();
+  if (!name) return "";
+  return `<img class="micon" src="/api/logo?vendor=${encodeURIComponent(name)}" alt="" loading="lazy" onerror="this.remove()">`;
 }
 
 function groupOffers(offers) {

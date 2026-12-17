@@ -29,6 +29,7 @@ type Offer struct {
 	ExpiryDate  string    `json:"expiryDate,omitempty"` // YYYY-MM-DD
 	Origin      string    `json:"origin,omitempty"`     // offer-level origin label within the source (was "source" before the rename)
 	DetailURL   string    `json:"detailUrl,omitempty"`
+	ImageURL    string    `json:"imageURL,omitempty"` // merchant logo URL captured at scrape; the server downloads + caches it, never hotlinked
 	ScrapedAt   time.Time `json:"scrapedAt"`
 }
 

@@ -93,11 +93,17 @@ CREATE TABLE IF NOT EXISTS offers (
   expiry_date TEXT NOT NULL DEFAULT '',
   origin      TEXT NOT NULL DEFAULT '',
   detail_url  TEXT NOT NULL DEFAULT '',
+  image_url   TEXT NOT NULL DEFAULT '',
   scraped_at  TEXT NOT NULL,
   PRIMARY KEY (user, source, id),
   FOREIGN KEY (user, source) REFERENCES sources(user, key) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_offers_lookup ON offers(user, source, merchant);
+CREATE TABLE IF NOT EXISTS logos (
+  vendor       TEXT PRIMARY KEY,
+  content_type TEXT NOT NULL DEFAULT 'image/png',
+  data         BLOB NOT NULL
+);
 CREATE TABLE IF NOT EXISTS human_requests (
   id        INTEGER PRIMARY KEY AUTOINCREMENT,
   user      TEXT NOT NULL DEFAULT 'default',
@@ -141,6 +147,15 @@ func (s *Store) migrate() error {
 	}
 	if _, err := s.db.Exec(schema); err != nil {
 		return err
+	}
+	// image_url postdates some deployments' offers table; CREATE IF NOT
+	// EXISTS won't alter an existing table, so add the column when missing.
+	if has, err := s.columnExists("offers", "image_url"); err != nil {
+		return err
+	} else if !has {
+		if _, err := s.db.Exec(`ALTER TABLE offers ADD COLUMN image_url TEXT NOT NULL DEFAULT ''`); err != nil {
+			return err
+		}
 	}
 	for _, t := range []string{"jobs", "runs"} {
 		if _, err := s.db.Exec(`DROP TABLE IF EXISTS ` + t); err != nil {
@@ -369,8 +384,8 @@ func (s *Store) Ingest(user, source string, cards []offer.Card, offers []offer.O
 		return err
 	}
 	stmt, err := tx.Prepare(`INSERT OR REPLACE INTO offers(user,id,source,card_label,merchant,title,description,
-		reward_text,reward_value,channel,status,notes,terms_url,expiry_date,origin,detail_url,scraped_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+		reward_text,reward_value,channel,status,notes,terms_url,expiry_date,origin,detail_url,image_url,scraped_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
 	if err != nil {
 		return err
 	}
@@ -378,7 +393,7 @@ func (s *Store) Ingest(user, source string, cards []offer.Card, offers []offer.O
 	for _, o := range offers {
 		if _, err := stmt.Exec(user, o.ID, source, o.CardLabel, o.Merchant, o.Title, o.Description,
 			o.RewardText, o.RewardValue, o.Channel, string(o.Status), o.Notes, o.TermsURL,
-			o.ExpiryDate, o.Origin, o.DetailURL, o.ScrapedAt.UTC().Format(time.RFC3339)); err != nil {
+			o.ExpiryDate, o.Origin, o.DetailURL, o.ImageURL, o.ScrapedAt.UTC().Format(time.RFC3339)); err != nil {
 			return fmt.Errorf("insert offer %s: %w", o.ID, err)
 		}
 	}
@@ -488,6 +503,40 @@ func (s *Store) Search(q Query) ([]offer.Offer, error) {
 		out = append(out, o)
 	}
 	return out, rows.Err()
+}
+
+// SaveLogo stores (or replaces) a vendor's logo blob. Vendor is the
+// normalized merchant key (lowercased, trimmed); logos are public artifacts,
+// so the table is global — one copy serves every wallet.
+func (s *Store) SaveLogo(vendor, contentType string, data []byte) error {
+	_, err := s.db.Exec(`INSERT INTO logos(vendor,content_type,data) VALUES(?,?,?)
+		ON CONFLICT(vendor) DO UPDATE SET content_type=excluded.content_type, data=excluded.data`,
+		vendor, contentType, data)
+	return err
+}
+
+// GetLogo returns a cached vendor logo. ok=false when unseen (not an error).
+func (s *Store) GetLogo(vendor string) (contentType string, data []byte, ok bool, err error) {
+	err = s.db.QueryRow(`SELECT content_type, data FROM logos WHERE vendor=?`, vendor).Scan(&contentType, &data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil, false, nil
+	}
+	if err != nil {
+		return "", nil, false, err
+	}
+	return contentType, data, true, nil
+}
+
+// ImageURLForVendor finds a logo URL for a vendor from any wallet's offers —
+// the source the /api/logo handler downloads from on a cache miss.
+func (s *Store) ImageURLForVendor(vendor string) (string, error) {
+	var u string
+	err := s.db.QueryRow(`SELECT image_url FROM offers
+		WHERE lower(trim(merchant))=? AND image_url != '' LIMIT 1`, vendor).Scan(&u)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return u, err
 }
 
 // HumanRequest is a 2FA prompt awaiting a human answer. Only the

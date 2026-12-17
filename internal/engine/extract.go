@@ -127,6 +127,7 @@ func MapOffers(sourceID, cardLabel string, doc []byte, ex *config.Extract, scrap
 		}
 		o.Origin = mustGet(get, "origin")
 		o.DetailURL = mustGet(get, "detailUrl")
+		o.ImageURL = mustGet(get, "imageURL")
 		o.SourceID = mustGet(get, "sourceId") // raw issuer id for detail URL templating
 		o.RewardValue = parseRewardValue(o.RewardText)
 		o.ID = OfferID(o)
