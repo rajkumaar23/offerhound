@@ -102,8 +102,8 @@ async function renderResults() {
     const expiring = dl !== null && dl <= 7;
     const hasNotes = g.cards.some((c) => c.notes);
     return `<button class="offer" data-i="${i}">
-      <div class="row1"><span class="merchant">${merchantIcon(g.merchant)}${esc(g.merchant)}</span>
-        <span class="reward">${esc(g.rewardText)}</span></div>
+      <div class="row1"><span class="merchant">${merchantIcon(g.merchant)}${esc(g.merchant)}</span></div>
+      <div class="reward">${esc(g.rewardText)}</div>
       <div class="sub">${g.description ? esc(g.description) : ""}</div>
       <div class="cards">${g.cards.map((c) =>
         `<span class="cardchip${c.status === "enrolled" ? " added" : ""}">${esc(c.cardLabel || "default")}</span>`).join("")}</div>
@@ -239,6 +239,25 @@ document.querySelectorAll("[data-status]").forEach((el) => el.addEventListener("
 $("#sheetClose").onclick = () => $("#sheet").classList.add("hidden");
 $("#sheet").onclick = (e) => { if (e.target.id === "sheet") $("#sheet").classList.add("hidden"); };
 $("#humanSheet").onclick = (e) => { if (e.target.id === "humanSheet") $("#humanSheet").classList.add("hidden"); };
+
+/* theme toggle — persisted; the head inline script already applied the saved
+   theme before first paint, this wires the button + keeps icon/meta in sync. */
+function applyTheme(theme) {
+  document.documentElement.classList.toggle("light", theme === "light");
+  try { localStorage.setItem("oh-theme", theme); } catch (e) {}
+  const btn = document.getElementById("themeToggle");
+  if (btn) btn.textContent = theme === "light" ? "🌙" : "☀️";
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", theme === "light" ? "#f7f8fa" : "#08090a");
+}
+(function initTheme() {
+  let saved = null;
+  try { saved = localStorage.getItem("oh-theme"); } catch (e) {}
+  applyTheme(saved === "light" ? "light" : "dark");
+  const btn = document.getElementById("themeToggle");
+  if (btn) btn.onclick = () =>
+    applyTheme(document.documentElement.classList.contains("light") ? "dark" : "light");
+})();
 
 renderUsers().then(renderAll);
 setInterval(pollHuman, 5000);
