@@ -87,6 +87,12 @@ type FieldMap struct {
 	First     bool   `yaml:"first"` // take element 0 of an array path
 	Transform string `yaml:"transform"`
 	Default   string `yaml:"default"`
+	// Template is a Go text/template rendered against the offer item's OWN
+	// fields (top-level keys as-is, nested objects as maps). Lets a config
+	// derive a value no single gjson path yields — e.g. build a logo URL from
+	// an id embedded in another field. Generic by design: the engine holds no
+	// source-specific logic, only the template. Funcs: split.
+	Template string `yaml:"template"`
 }
 
 func (f *FieldMap) UnmarshalYAML(value *yaml.Node) error {
@@ -155,6 +161,8 @@ type HumanSpec struct {
 type FetchAPISpec struct {
 	Name     string            `yaml:"name"`
 	URL      string            `yaml:"fetchApi"` // template: /feed/{{urlquery .acct.id}}
+	Method   string            `yaml:"method"`   // HTTP method override (default GET); POST for FaaS-style APIs
+	Body     string            `yaml:"body"`     // request body template (rendered with step vars), sent verbatim
 	SaveAs   string            `yaml:"saveAs"`
 	Devalue  bool              `yaml:"devalue"` // decode SvelteKit flat-array wire format
 	Decode   *DecodeSpec       `yaml:"decode"`  // generalized body decoder (supersedes devalue when set)
@@ -231,6 +239,8 @@ type stepYAML struct {
 	Reload       *bool             `yaml:"reload"`
 	Name         string            `yaml:"name"`
 	FetchAPI     string            `yaml:"fetchApi"`
+	Method       string            `yaml:"method"`
+	Body         string            `yaml:"body"`
 	SaveAs       string            `yaml:"saveAs"`
 	Devalue      bool              `yaml:"devalue"`
 	Decode       *DecodeSpec       `yaml:"decode"`
@@ -257,7 +267,7 @@ func (s *Step) UnmarshalYAML(value *yaml.Node) error {
 		}
 		s.FetchAPI = &FetchAPISpec{
 			Name: y.Name, URL: y.FetchAPI, SaveAs: y.SaveAs, Devalue: y.Devalue,
-			Decode: y.Decode, Headers: y.Headers, Paginate: y.Paginate, Each: y.Each, Detail: y.Detail,
+			Decode: y.Decode, Headers: y.Headers, Method: y.Method, Body: y.Body, Paginate: y.Paginate, Each: y.Each, Detail: y.Detail,
 			Extract: y.Extract, Cards: y.Cards,
 		}
 	}

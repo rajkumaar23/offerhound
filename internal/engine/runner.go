@@ -154,6 +154,15 @@ func (r *Runner) fetchExtract(ctx context.Context, f *config.FetchAPISpec, vars 
 		}
 		headers[k] = rv
 	}
+	// Body templates exactly like the URL/headers (FaaS POST payloads).
+	reqBody := ""
+	if f.Body != "" {
+		rv, berr := renderTemplate(f.Body, vars)
+		if berr != nil {
+			return fmt.Errorf("body template: %w", berr)
+		}
+		reqBody = rv
+	}
 	cursor := ""
 	pages := 0
 	gave429Retry := false
@@ -167,7 +176,7 @@ func (r *Runner) fetchExtract(ctx context.Context, f *config.FetchAPISpec, vars 
 			}
 			pageURL += sep + f.Paginate.CursorParam + "=" + url.QueryEscape(cursor)
 		}
-		body, status, retryAfter, err := r.fetch(ctx, pageURL, headers)
+		body, status, retryAfter, err := r.fetchReq(ctx, pageURL, headers, f.Method, reqBody)
 		if err != nil {
 			return err
 		}
@@ -325,7 +334,14 @@ func stepDesc(s *config.Step) string {
 	}
 }
 
-func (r *Runner) fetch(ctx context.Context, u string, headers map[string]string) (body string, status int, retryAfter string, err error) {
+// fetch is the GET convenience wrapper; fetchReq adds method/body for
+// FaaS-style POST endpoints. A plain GET emits the exact RequestInit
+// TestFetchExpression pins.
+func (r *Runner) fetch(ctx context.Context, u string, headers map[string]string) (string, int, string, error) {
+	return r.fetchReq(ctx, u, headers, "", "")
+}
+
+func (r *Runner) fetchReq(ctx context.Context, u string, headers map[string]string, method string, reqBody string) (body string, status int, retryAfter string, err error) {
 	// An empty record, never null: source pages instrument window.fetch
 	// (a RUM vendor wraps fetch on one major issuer portal) and the wrapper type-checks
 	// headers, throwing TypeError on null. Pinned by TestFetchExpression.
@@ -341,15 +357,25 @@ func (r *Runner) fetch(ctx context.Context, u string, headers map[string]string)
 	if err != nil {
 		return "", 0, "", fmt.Errorf("marshal url: %w", err)
 	}
-	// Single quotes are forced to \u0027 even though JSON permits them raw:
-	// the literal lands inside evaluated JS, and quote-shape conservatism
-	// there is cheap. (Structural JSON quotes are never affected — only
-	// bytes inside already-escaped strings.)
+	// Fetch options: credentials + headers always; method/body only when
+	// set, so a plain GET emits the exact RequestInit TestFetchExpression
+	// pins. Method and body ride in as JSON-marshaled string literals
+	// (injection-proof, like the URL); single quotes are forced to \u0027.
+	opts := "{credentials: 'include', headers: " + escapeQuotes(h)
+	if m := strings.ToUpper(strings.TrimSpace(method)); m != "" && m != "GET" {
+		mJSON, _ := json.Marshal(m)
+		opts += ", method: " + escapeQuotes(string(mJSON))
+	}
+	if reqBody != "" {
+		bJSON, _ := json.Marshal(reqBody)
+		opts += ", body: " + escapeQuotes(string(bJSON))
+	}
+	opts += "}"
 	expr := fmt.Sprintf(`(async () => {
-		const r = await fetch(%s, {credentials: 'include', headers: %s});
+		const r = await fetch(%s, %s);
 		const t = await r.text();
 		return JSON.stringify({status: r.status, retryAfter: r.headers.get('retry-after') || '', body: t});
-	})()`, escapeQuotes(string(uJSON)), escapeQuotes(h))
+	})()`, escapeQuotes(string(uJSON)), opts)
 	raw, err := r.Browser.EvaluateJSON(ctx, expr)
 	if err != nil {
 		return "", 0, "", fmt.Errorf("evaluate fetch (%s): %w", u, err)

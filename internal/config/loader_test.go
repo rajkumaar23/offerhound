@@ -107,3 +107,37 @@ func TestExamplesDir(t *testing.T) {
 
 // direct: true must survive the stepYAML wire form into FetchAPISpec —
 // a silently-dropped flag would flip the step back to in-tab fetch().
+
+// method/body must survive the stepYAML wire form into FetchAPISpec — a
+// silently-dropped pair would leave a FaaS POST step issuing a GET.
+func TestFetchAPIMethodBodyParse(t *testing.T) {
+	y := `
+id: acme
+name: Acme
+baseUrl: https://offers.acme.example
+offers:
+  - name: faas
+    fetchApi: /faas/ReadOffersHubPresentation.web.v1
+    method: POST
+    body: '{"account_key":"{{urlquery .acct.account_key}}"}'
+    saveAs: raw
+    extract:
+      items: "$.data[*]"
+      fields:
+        merchant: name
+`
+	b, err := Parse([]byte(y), "post.yaml")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(b.Offers) != 1 || b.Offers[0].FetchAPI == nil {
+		t.Fatalf("unexpected parse: %+v", b)
+	}
+	f := b.Offers[0].FetchAPI
+	if f.Method != "POST" {
+		t.Fatalf("method not parsed: %q", f.Method)
+	}
+	if !strings.Contains(f.Body, "account_key") {
+		t.Fatalf("body not parsed: %q", f.Body)
+	}
+}

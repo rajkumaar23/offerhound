@@ -140,3 +140,31 @@ func TestMapOffersChaseTransforms(t *testing.T) {
 		t.Fatalf("bad chase mapping: %+v", o1)
 	}
 }
+
+// TestMapOffersFieldTemplate pins the field-level template escape hatch: a
+// Chase logo URL derived from the merchant id embedded in offerIdentifier
+// (CDLX:<id>:<id>-c). This is the exact template chase.yaml ships.
+func TestMapOffersFieldTemplate(t *testing.T) {
+	doc := []byte(`{"customerOffers":[{"offers":[
+	  {"offerIdentifier":"CDLX:1000413372:1000413372-c",
+	   "merchantDetails":{"merchantName":"Fred Meyer"}}
+	]}]}`)
+	ex := &config.Extract{
+		Items: "customerOffers.0.offers[*]",
+		Fields: map[string]config.FieldMap{
+			"merchant": {Path: "merchantDetails.merchantName"},
+			"imageURL": {Template: `https://chaseoffers.chase.com/offerimages/nonannotatedLogo/{{(index (split .offerIdentifier ":") 1)}}.jpg`},
+		},
+	}
+	offers, err := MapOffers("chase", "Prime Visa …9293", doc, ex, time.Unix(0, 0).UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(offers) != 1 {
+		t.Fatalf("want 1 offer, got %d", len(offers))
+	}
+	want := "https://chaseoffers.chase.com/offerimages/nonannotatedLogo/1000413372.jpg"
+	if offers[0].ImageURL != want {
+		t.Fatalf("ImageURL = %q, want %q", offers[0].ImageURL, want)
+	}
+}

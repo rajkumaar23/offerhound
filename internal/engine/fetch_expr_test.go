@@ -46,3 +46,27 @@ func TestFetchExpression(t *testing.T) {
 		})
 	}
 }
+
+// TestFetchReqPost pins the POST RequestInit: method + body ride in as
+// JSON-marshaled string literals, and a single quote in the body is forced
+// to \u0027 (never raw) — the same injection guard the URL gets.
+func TestFetchReqPost(t *testing.T) {
+	fb := &fakeBrowser{body: `[]`, status: 200}
+	r := &Runner{Browser: fb}
+	if _, _, _, err := r.fetchReq(context.Background(), "https://x.test/faas",
+		map[string]string{"Content-Type": "application/json"}, "POST", `{"k":"X'Y"}`); err != nil {
+		t.Fatal(err)
+	}
+	expr := fb.lastExpr
+	for _, want := range []string{`method: "POST"`, `body:`, `credentials: 'include'`} {
+		if !strings.Contains(expr, want) {
+			t.Fatalf("expr missing %q:\n%s", want, expr)
+		}
+	}
+	if strings.Contains(expr, `X'Y`) {
+		t.Fatalf("body single quote left raw:\n%s", expr)
+	}
+	if !strings.Contains(expr, `X\u0027Y`) {
+		t.Fatalf("body single quote not escaped:\n%s", expr)
+	}
+}

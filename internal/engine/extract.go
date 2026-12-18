@@ -7,12 +7,37 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"text/template"
 	"time"
 
 	"github.com/rajkumaar23/offerhound/internal/config"
 	"github.com/rajkumaar23/offerhound/internal/offer"
 	"github.com/tidwall/gjson"
 )
+
+// renderFieldTemplate renders a field-level template against the offer item's
+// own fields — top-level keys map directly, nested objects become maps. It is
+// the generic escape hatch for values no single gjson path yields (e.g. a logo
+// URL derived from an id embedded in another field). The engine holds no
+// source-specific logic here; the config supplies the template. Func: split.
+func renderFieldTemplate(tpl string, item gjson.Result) (string, bool) {
+	t, err := template.New("field").Funcs(template.FuncMap{"split": strings.Split}).Parse(tpl)
+	if err != nil {
+		return "", false
+	}
+	ctx := map[string]any{}
+	if item.IsObject() {
+		for k, v := range item.Map() {
+			ctx[k] = v.Value()
+		}
+	}
+	var buf strings.Builder
+	if err := t.Execute(&buf, ctx); err != nil {
+		return "", false
+	}
+	s := buf.String()
+	return s, s != ""
+}
 
 // MapOffers converts a JSON document (raw bytes) into normalized offers
 // using the extract spec. cardLabel is stamped on every offer.
@@ -37,6 +62,9 @@ func MapOffers(sourceID, cardLabel string, doc []byte, ex *config.Extract, scrap
 			}
 			if fm.Const != "" {
 				return fm.Const, true
+			}
+			if fm.Template != "" {
+				return renderFieldTemplate(fm.Template, item)
 			}
 			if fm.Path == "" {
 				return fm.Default, fm.Default != ""
