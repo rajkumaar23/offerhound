@@ -98,6 +98,10 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 96px; }
 }
 .chip:hover { color: var(--text); border-color: #33373e; }
 .chip.on { border-color: var(--accent); color: var(--accent-hi); background: var(--accent-soft); }
+/* Source chips carry a sync-health dot; on desktop the header strip already
+   shows it, so the dot only appears in the phone layout (see media query). */
+.chip .dot { display: none; margin-right: 5px; }
+.chip-all-short { display: none; }
 .meta { color: var(--faint); font-size: 12.5px; margin: 2px 2px 12px; }
 
 /* the grid */
@@ -115,6 +119,7 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 96px; }
   border-color: var(--hover-border); transform: translateY(-1px);
   box-shadow: 0 8px 24px rgba(0,0,0,.35);
 }
+.offer:active { transform: scale(.985); }
 .offer .head { display: flex; align-items: center; gap: 13px; }
 .offer .headtext { min-width: 0; flex: 1 1 auto; display: flex; flex-direction: column; gap: 1px; }
 .offer .merchant { font-weight: 600; font-size: 15px; letter-spacing: -.1px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -122,11 +127,12 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 96px; }
 .avatar { position: relative; flex: 0 0 auto; width: 48px; height: 48px; border-radius: 13px; overflow: hidden; background: var(--surface2); border: 1px solid var(--border-soft); }
 .avatar .mono { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 17px; letter-spacing: .3px; color: #fff; background: var(--mono, var(--accent)); }
 .avatar .logo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #fff; }
-.offer .sub { color: var(--dim); font-size: 12.5px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.offer .sub { color: var(--dim); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .offer .cards { display: flex; gap: 6px; flex-wrap: wrap; }
 .cardchip {
   font-size: 11px; font-weight: 500; border: 1px solid var(--border); background: var(--surface2);
   color: var(--dim); border-radius: 6px; padding: 2px 8px;
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .cardchip.added { color: var(--green); border-color: rgba(76,183,130,.35); background: var(--green-soft); }
 .cardblock { border: 1px solid var(--border-soft); background: var(--surface2); border-radius: 10px; padding: 10px 14px; margin-bottom: 8px; }
@@ -139,6 +145,7 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 96px; }
 .tag.status-added { color: var(--green); border-color: rgba(76,183,130,.35); background: var(--green-soft); }
 .tag.status-open { color: var(--dim); }
 .tag.expiring { color: var(--red); border-color: rgba(235,87,87,.35); background: var(--red-soft); }
+.tag.expired { color: var(--faint); }
 .tag.has-notes { color: var(--amber); border-color: rgba(217,143,43,.35); background: var(--amber-soft); }
 
 .empty {
@@ -177,10 +184,27 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 96px; }
 
 @media (max-width: 640px) {
   main { padding: 14px 14px 80px; }
-  .bar { padding: 10px 14px; }
+  .bar { padding: 10px 14px; gap: 12px; }
+  /* Phone header: the per-source strip hides (no room at 390px); the source
+     chips below carry the same health dots instead — one clean header row. */
+  .banks { display: none; }
+  .chip .dot { display: inline-block; }
+  .chip-all-full { display: none; }
+  .chip-all-short { display: inline; }
   .searchwrap { flex: 1 1 100%; }
   .vdiv { display: none; }
+  /* Filter rows never orphan-wrap: each row scrolls horizontally instead. */
+  .toolbar .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
+                   min-width: 0; max-width: 100%; flex-shrink: 1; }
+  .toolbar .chips::-webkit-scrollbar { display: none; }
+  .toolbar .chips .chip { white-space: nowrap; flex: 0 0 auto; padding: 5px 9px; font-size: 12.5px; }
+  /* Right-edge fade = "there is more, swipe" (only when the row overflows). */
+  .toolbar .chips.scrollable {
+    -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 26px), transparent);
+    mask-image: linear-gradient(to right, #000 calc(100% - 26px), transparent);
+  }
   .results { grid-template-columns: 1fr; }
+  .offer { padding: 13px 14px 11px; }
   .sheet { align-items: flex-end; padding: 0; }
   .sheet-inner { max-width: none; border-radius: 18px 18px 0 0; padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
   .sheet-grab { display: block; width: 40px; height: 4px; background: var(--border); border-radius: 2px; margin: 8px auto 4px; }

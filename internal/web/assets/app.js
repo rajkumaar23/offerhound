@@ -2,7 +2,7 @@
    is a dumb store: this page only reads. A wallet dropdown switches users. */
 const $ = (s) => document.querySelector(s);
 const state = {
-  q: "", channel: "", status: "", source: "", timer: null,
+  q: "", channel: "", source: "", timer: null,
   user: localStorage.getItem("oh-user") || "default",
 };
 
@@ -32,6 +32,57 @@ function safeURL(u) {
 function daysLeft(iso) {
   if (!iso) return null;
   return Math.floor((new Date(iso + "T23:59:59Z") - Date.now()) / 86400000);
+}
+
+/* Rule-based description compression (v0.11.0). Issuers pad offers with
+   "Earn 15% back on a single purchase, up to a total of $3" — the card face
+   only needs "15% back up to $3". Conservative regexes: anything they cannot
+   compress safely keeps its full length in the detail sheet. A follow-up
+   pass may replace this with AI shortening at ingest time. */
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function shortDesc(text) {
+  let s = String(text || "").trim();
+  if (!s) return "";
+  s = s.replace(/^(earn|get|enjoy|save|receive|redeem)\s+/i, "");
+  s = s.replace(/\bon a single purchase,?\s*/gi, "");
+  s = s.replace(/\bon eligible purchases,?\s*/gi, "");
+  s = s.replace(/\bon purchases,?\s*/gi, "");
+  s = s.replace(/up to a total of\s+/gi, "up to ");
+  s = s.replace(/up to a maximum of\s+/gi, "up to ");
+  s = s.replace(/a total of\s+/gi, "");
+  s = s.replace(/\sor more\b/gi, "");
+  s = s.replace(/(\$\d[\d,]*(?:\.\d+)?)\s+back\b/gi, "$1");
+  // Trailing issuer boilerplate ("Terms Apply.", "T&Cs apply", "See terms
+  // for details") carries no card-face value — the sheet keeps the full text.
+  s = s.replace(/[\s,]*(terms|t&cs)[^.]*\.?\s*$/i, "");
+  s = s.replace(/\s+([.,;:])/g, "$1");
+  // "…$5 up to $5" — cap equal to the value is pure template noise.
+  s = s.replace(/^(\$\d[\d,]*(?:\.\d+)?)\s+up to\s+\1\b/gi, "$1");
+  return s.replace(/\s+/g, " ").trim().replace(/[.,;]+\s*$/, "");
+}
+
+/* Normalized for "does the description add anything beyond the reward line"
+   checks: case/punctuation-insensitive. The reward gets the same "$5 back" →
+   "$5" compression first, so "Earn up to $10 back" and "Up to $10 back"
+   count as the same statement. */
+function normText(s) {
+  return String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+}
+function normReward(s) {
+  return normText(String(s || "").replace(/(\$\d[\d,]*(?:\.\d+)?)\s*back\b/gi, "$1"));
+}
+
+/* Expiry chip: always shown when a date exists — days-left for near offers,
+   short date beyond ~2 months, muted "expired" for past dates. */
+function expiryTag(iso) {
+  const dl = daysLeft(iso);
+  if (dl === null) return "";
+  if (dl < 0) return `<span class="tag expired">expired</span>`;
+  if (dl <= 60) return `<span class="tag${dl <= 7 ? " expiring" : ""}">${dl}d left</span>`;
+  const parts = String(iso).split("-").map(Number);
+  if (parts.length !== 3 || !MONTHS[parts[1] - 1]) return "";
+  return `<span class="tag">by ${MONTHS[parts[1] - 1]} ${parts[2]}</span>`;
 }
 
 /* Vendor identity block: the server-cached logo (/api/logo) layered over a
@@ -87,7 +138,7 @@ async function renderResults() {
   let offers = [];
   try {
     offers = await api("/api/search", {
-      q: state.q, channel: state.channel, status: state.status, source: state.source,
+      q: state.q, channel: state.channel, source: state.source,
       limit: 5000,
     });
   } catch (e) { console.error(e); }
@@ -103,24 +154,22 @@ async function renderResults() {
     return;
   }
   $("#results").innerHTML = groups.map((g, i) => {
-    const allAdded = g.cards.every((c) => c.status === "enrolled");
-    const someAdded = g.cards.some((c) => c.status === "enrolled");
     const earliest = g.cards.map((c) => c.expiryDate).filter(Boolean).sort()[0];
-    const dl = daysLeft(earliest);
-    const expiring = dl !== null && dl <= 7;
-    const hasNotes = g.cards.some((c) => c.notes);
+    // Dead-simple card face (v0.11.0): vendor, merchant, reward, expiry,
+    // channel, card names. No added/not-added status — users verify enrolment
+    // in the issuer app anyway, so a scraped status is noise here. The
+    // description only appears when the compressed form adds something the
+    // reward line does not already say.
+    const short = shortDesc(g.description);
+    const showDesc = short && normText(short) !== normReward(g.rewardText);
     return `<button class="offer" data-i="${i}">
       <div class="head">${avatar(g.merchant)}<span class="headtext"><span class="merchant">${esc(g.merchant)}</span><span class="reward">${esc(g.rewardText)}</span></span></div>
-      <div class="sub">${g.description ? esc(g.description) : ""}</div>
+      ${showDesc ? `<div class="sub">${esc(short)}</div>` : ""}
       <div class="cards">${g.cards.map((c) =>
-        `<span class="cardchip${c.status === "enrolled" ? " added" : ""}">${esc(c.cardLabel || "default")}</span>`).join("")}</div>
+        `<span class="cardchip">${esc(c.cardLabel || "default")}</span>`).join("")}</div>
       <div class="tags">
-        <span class="tag ${allAdded ? "status-added" : "status-open"}">${
-          allAdded ? "added ✓" : someAdded ? "added ✓ on " + g.cards.filter((c) => c.status === "enrolled").length + " of " + g.cards.length : "not added"}</span>
+        ${expiryTag(earliest)}
         ${g.channel ? `<span class="tag">${esc(g.channel)}</span>` : ""}
-        ${g.origin ? `<span class="tag">${esc(g.origin)}</span>` : ""}
-        ${expiring && dl >= 0 ? `<span class="tag expiring">${dl}d left</span>` : ""}
-        ${hasNotes ? `<span class="tag has-notes">fine print ›</span>` : ""}
       </div></button>`;
   }).join("");
   document.querySelectorAll(".offer").forEach((el) =>
@@ -168,10 +217,15 @@ async function renderSources() {
   $("#sources").innerHTML = sources.map((b) =>
     `<span class="bank"><span class="dot ${esc(b.status)}"></span>${esc(b.name)}:
      ${b.lastSync ? esc(shortAgo(b.lastSync)) : "never"}</span>`).join("");
-  const chips = ["<button class='chip on' data-source=''>All sources</button>"]
+  // Source chips double as the mobile health indicator: each carries the
+  // source's sync-status dot (the header strip is phone-hidden — see CSS).
+  const chips = ["<button class='chip on' data-source=''><span class='chip-all-full'>All sources</span><span class='chip-all-short'>All</span></button>"]
     .concat(sources.map((b) =>
-      `<button class="chip" data-source="${esc(b.key)}">${esc(b.name)}</button>`));
+      `<button class="chip" data-source="${esc(b.key)}"><span class="dot ${esc(b.status)}"></span>${esc(b.name)}</button>`));
   $("#sourceChips").innerHTML = chips.join("");
+  // Fade the right edge only when the row genuinely overflows (narrow phones).
+  const row = $("#sourceChips");
+  row.classList.toggle("scrollable", row.scrollWidth > row.clientWidth + 1);
   document.querySelectorAll("[data-source]").forEach((el) => el.addEventListener("click", () => {
     state.source = el.dataset.source;
     document.querySelectorAll("[data-source]").forEach((x) => x.classList.toggle("on", x === el));
@@ -181,9 +235,9 @@ async function renderSources() {
 
 function shortAgo(iso) {
   const h = (Date.now() - new Date(iso)) / 3600000;
-  if (h < 1) return "<1h ago";
-  if (h < 48) return `${Math.round(h)}h ago`;
-  return `${Math.round(h / 24)}d ago`;
+  if (h < 1) return "<1h";
+  if (h < 48) return `${Math.round(h)}h`;
+  return `${Math.round(h / 24)}d`;
 }
 
 async function pollHuman() {
@@ -236,11 +290,6 @@ $("#q").addEventListener("input", (e) => {
 document.querySelectorAll("[data-channel]").forEach((el) => el.addEventListener("click", () => {
   state.channel = el.dataset.channel;
   document.querySelectorAll("[data-channel]").forEach((x) => x.classList.toggle("on", x === el));
-  renderResults();
-}));
-document.querySelectorAll("[data-status]").forEach((el) => el.addEventListener("click", () => {
-  state.status = el.dataset.status;
-  document.querySelectorAll("[data-status]").forEach((x) => x.classList.toggle("on", x === el));
   renderResults();
 }));
 $("#sheetClose").onclick = () => $("#sheet").classList.add("hidden");

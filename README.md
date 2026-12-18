@@ -33,6 +33,13 @@ offerhound doctor              # validate browser/display/sandbox before a sync
   categories only. Source sub-text lands in a `notes` field that is searchable
   and pops up as a bottom sheet on every offer card — never burn points on a
   misread rate again.
+- **Dead-simple card faces** — each card shows only what answers the register
+  question: vendor logo, merchant, reward, expiry, online/in-store, and the
+  eligible card names. Issuer boilerplate ("Earn 15% back on a single
+  purchase, up to a total of $3") is compressed for display ("15% back up to
+  $3"), and the full text stays one tap away in the detail sheet. Enrolment
+  status is deliberately *not* surfaced on cards — verify that in the issuer
+  app, where it is authoritative.
 - **Local-first, multi-user by default** — SQLite store with per-wallet
   `user` scoping; credentials only from env/file/keyring refs. The server is
   deliberately dumb: clients push when they want. Reads are open (card
