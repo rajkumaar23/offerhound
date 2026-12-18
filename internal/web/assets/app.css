@@ -107,12 +107,17 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 96px; }
 /* the grid */
 .results {
   display: grid; gap: 12px;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  /* min() keeps the 300px floor from exceeding the container on narrow windows. */
+  grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr));
 }
 .offer {
   background: var(--surface); border: 1px solid var(--border-soft); border-radius: 12px;
   padding: 16px 18px 14px; text-align: left; width: 100%; color: var(--text);
   display: flex; flex-direction: column; gap: 10px; cursor: pointer;
+  /* Grid items default to min-width:auto → the nowrap reward/merchant lines
+     force the track wider than the viewport (the 520px-at-390px overflow).
+     Zero the automatic minimum and hard-cap at the track width. */
+  min-width: 0; max-width: 100%;
   transition: border-color .13s, transform .13s, box-shadow .13s;
 }
 .offer:hover {
@@ -203,7 +208,7 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 96px; }
     -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 26px), transparent);
     mask-image: linear-gradient(to right, #000 calc(100% - 26px), transparent);
   }
-  .results { grid-template-columns: 1fr; }
+  .results { grid-template-columns: minmax(0, 1fr); }
   .offer { padding: 13px 14px 11px; }
   .sheet { align-items: flex-end; padding: 0; }
   .sheet-inner { max-width: none; border-radius: 18px 18px 0 0; padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
