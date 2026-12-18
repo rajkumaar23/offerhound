@@ -202,8 +202,8 @@ offers:
 | `waitSelector` / `waitNotVisible` | sync on SPA | `timeout` mandatory — never unbounded |
 | `click` | click element | `trusted: true` ⇒ CDP `Input.dispatchMouseEvent` (React popups block synthetic clicks); `js_path` for generated-Id DOM |
 | `fill` | type into input | `value` / `valueFrom: credential.X`; native-setter + input events for React |
-| `fetchApi` | **in-tab `fetch()` with cookies** | template URL, `saveAs`, `devalue: true`, `headers` |
-| `paginate` | follow cursors | `cursorParam`, `cursorPath`, `maxPages`, loop-back stop |
+| `fetchApi` | **in-tab `fetch()` with cookies** | template URL, `saveAs`, `devalue: true`, `headers` (plain values, or `js:<expr>` evaluated in-page at fetch time) |
+| `paginate` | follow cursors, or page by body offset | cursor mode: `cursorParam`, `cursorPath`, loop-back stop; body mode: `bodyParam`, `bodyStep`, `totalPath`; both: `maxPages` |
 | `each` | loop over JSON array | `from: <saveAs>`, `items: <jsonpath>`, `as:` |
 | `extract` | map JSON ⇒ offers | `items` path; `fields` (dotted path, `first`, `transform`); `status` const |
 | `human` | 2FA / captcha gate | `when` (conditional), `prompt`, `fill{selector,submit}`, `timeout` |
@@ -218,6 +218,23 @@ JSON; replaying those calls from inside the logged-in tab gives stable
 structured data while keeping the browser's cookies, origin, and TLS/HTTP2
 fingerprint. DOM `extract` (selector-based) remains a v1.x addition for
 server-rendered sources; the DSL keeps one `extract` vocabulary either way.
+
+**Runtime headers (`js:` prefix).** Some platforms don't authenticate with
+cookies at all: the SPA keeps a short-lived token in `localStorage` and sends
+it as a custom header. A header value prefixed `js:` is embedded into the
+fetch init as a live expression, evaluated in-page at fetch time —
+`X-Token: "js:localStorage.getItem('TOKEN_KEY')"` — so a 30-minute JWT never
+needs to leave the browser or be copied into a config. Config-authored only
+(same trust level as `decode` scripts); plain header values stay
+JSON-marshaled literals.
+
+**Body-offset pagination.** Cursor pagination covers query-param cursors;
+POST APIs that page by an offset *inside the JSON body* use
+`paginate: {bodyParam: page_offset, bodyStep: 250, totalPath: sections.0.total}`
+— the engine re-injects `bodyParam = (page-1)*bodyStep` on every fetch and
+stops once the fetched pages cover `totalPath`'s count (`maxPages` remains
+the safety valve). The two modes are mutually exclusive; body mode requires
+`totalPath`.
 
 ## 4. Human-in-the-loop (SMS 2FA & friends)
 

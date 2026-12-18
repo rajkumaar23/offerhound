@@ -77,6 +77,14 @@ type Paginate struct {
 	CursorParam string `yaml:"cursorParam"` // query param carrying the cursor
 	CursorPath  string `yaml:"cursorPath"`  // gjson path in response for next cursor
 	MaxPages    int    `yaml:"maxPages"`
+	// Body-offset mode, for POST endpoints that page by an offset inside
+	// the JSON body instead of a query cursor: the engine re-injects
+	// BodyParam = (page-1)*BodyStep into the body on every fetch and stops
+	// once the covered pages reach TotalPath's count. Mutually exclusive
+	// with the cursor fields; TotalPath is required (the stop condition).
+	BodyParam string `yaml:"bodyParam"` // JSON body key holding the offset
+	BodyStep  int    `yaml:"bodyStep"`  // offset increment per page (== page_size)
+	TotalPath string `yaml:"totalPath"` // gjson path to the total item count
 }
 
 // FieldMap maps one offer attribute out of JSON. Shorthand: a bare string
@@ -437,8 +445,22 @@ func (s *Step) validate() error {
 		}
 	}
 	if f := s.FetchAPI; f != nil {
-		if f.Paginate != nil && (f.Paginate.CursorParam == "" || f.Paginate.CursorPath == "") {
-			return fmt.Errorf("paginate needs cursorParam and cursorPath")
+		if f.Paginate != nil {
+			p := f.Paginate
+			bodyMode, cursorMode := p.BodyParam != "", p.CursorParam != "" || p.CursorPath != ""
+			if bodyMode && cursorMode {
+				return fmt.Errorf("paginate: bodyParam and cursorParam/cursorPath are mutually exclusive")
+			}
+			if bodyMode {
+				if p.BodyStep <= 0 {
+					return fmt.Errorf("paginate.bodyStep must be > 0")
+				}
+				if p.TotalPath == "" {
+					return fmt.Errorf("paginate.bodyParam requires totalPath (stop condition)")
+				}
+			} else if p.CursorParam == "" || p.CursorPath == "" {
+				return fmt.Errorf("paginate needs cursorParam and cursorPath")
+			}
 		}
 		if f.Each != nil && (f.Each.From == "" || f.Each.Items == "" || f.Each.As == "") {
 			return fmt.Errorf("each needs from, items, as")

@@ -10,18 +10,28 @@ import (
 )
 
 // fakeBrowser answers only what probe() exercises: EvaluateJSON returns the
-// canned fetch envelope.
+// canned fetch envelope. bodies (optional) queues per-call response bodies;
+// exprs records every evaluated expression (one per call).
 type fakeBrowser struct {
 	body       string
 	status     int
 	retryAfter string
 	err        error
 	lastExpr   string
+	bodies     []string
+	exprs      []string
+	calls      int
 }
 
 func (f *fakeBrowser) Navigate(context.Context, string) error { return nil }
 func (f *fakeBrowser) EvaluateJSON(_ context.Context, expr string) (string, error) {
 	f.lastExpr = expr
+	f.exprs = append(f.exprs, expr)
+	body := f.body
+	if len(f.bodies) > 0 {
+		body = f.bodies[min(f.calls, len(f.bodies)-1)]
+	}
+	f.calls++
 	if f.err != nil {
 		return "", f.err
 	}
@@ -31,7 +41,7 @@ func (f *fakeBrowser) EvaluateJSON(_ context.Context, expr string) (string, erro
 		Status     int    `json:"status"`
 		RetryAfter string `json:"retryAfter"`
 		Body       string `json:"body"`
-	}{f.status, f.retryAfter, f.body})
+	}{f.status, f.retryAfter, body})
 	return string(env), nil
 }
 func (f *fakeBrowser) WaitFor(context.Context, string, string, bool, time.Duration) error {

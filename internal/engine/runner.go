@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"text/template"
 	"time"
@@ -176,7 +177,17 @@ func (r *Runner) fetchExtract(ctx context.Context, f *config.FetchAPISpec, vars 
 			}
 			pageURL += sep + f.Paginate.CursorParam + "=" + url.QueryEscape(cursor)
 		}
-		body, status, retryAfter, err := r.fetchReq(ctx, pageURL, headers, f.Method, reqBody)
+		// Body-offset pagination: re-inject the offset into the JSON body
+		// on every page (the body template itself stays static).
+		pageBody := reqBody
+		if f.Paginate != nil && f.Paginate.BodyParam != "" {
+			pb, perr := setJSONInt(reqBody, f.Paginate.BodyParam, (pages-1)*f.Paginate.BodyStep)
+			if perr != nil {
+				return fmt.Errorf("body pagination (%s): %w", f.Name, perr)
+			}
+			pageBody = pb
+		}
+		body, status, retryAfter, err := r.fetchReq(ctx, pageURL, headers, f.Method, pageBody)
 		if err != nil {
 			return err
 		}
@@ -250,18 +261,42 @@ func (r *Runner) fetchExtract(ctx context.Context, f *config.FetchAPISpec, vars 
 		if f.Paginate == nil || pages >= f.Paginate.MaxPages {
 			return nil
 		}
-		next := gjson.GetBytes(doc, cleanPath(f.Paginate.CursorPath))
-		if !next.Exists() || next.String() == "" {
-			return nil
+		if f.Paginate.BodyParam != "" {
+			// Body-offset mode: the total tells us when the pages we've
+			// fetched cover the whole set.
+			if total := gjson.GetBytes(doc, cleanPath(f.Paginate.TotalPath)); total.Exists() &&
+				float64(pages)*float64(f.Paginate.BodyStep) >= total.Float() {
+				return nil
+			}
+		} else {
+			next := gjson.GetBytes(doc, cleanPath(f.Paginate.CursorPath))
+			if !next.Exists() || next.String() == "" {
+				return nil
+			}
+			if next.String() == cursor {
+				return nil // loop-back guard
+			}
+			cursor = next.String()
 		}
-		if next.String() == cursor {
-			return nil // loop-back guard
-		}
-		cursor = next.String()
 		if err := lim.acquire(); err != nil {
 			return err
 		}
 	}
+}
+
+// setJSONInt sets an integer-valued key in a JSON object body (body-offset
+// pagination). Re-marshal drops key order — request bodies are unordered.
+func setJSONInt(body, key string, n int) (string, error) {
+	var m map[string]any
+	if err := json.Unmarshal([]byte(body), &m); err != nil {
+		return "", fmt.Errorf("body is not a JSON object: %w", err)
+	}
+	m[key] = n
+	b, err := json.Marshal(m)
+	if err != nil {
+		return "", err
+	}
+	return string(b), nil
 }
 
 func escapeQuotes(s string) string {
@@ -345,10 +380,33 @@ func (r *Runner) fetchReq(ctx context.Context, u string, headers map[string]stri
 	// An empty record, never null: source pages instrument window.fetch
 	// (a RUM vendor wraps fetch on one major issuer portal) and the wrapper type-checks
 	// headers, throwing TypeError on null. Pinned by TestFetchExpression.
+	//
+	// Plain values ride as JSON-marshaled string literals (injection-proof,
+	// keys sorted for deterministic output). A value prefixed "js:" is a
+	// page-evaluated EXPRESSION, embedded raw into the fetch init and
+	// evaluated at fetch time — for short-lived tokens the page mints itself
+	// (e.g. a cardholder JWT in localStorage). Config-authored, same trust
+	// level as decode scripts; never user input.
 	h := "{}"
 	if len(headers) > 0 {
-		b, _ := json.Marshal(headers)
-		h = string(b)
+		keys := make([]string, 0, len(headers))
+		for k := range headers {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys) // json.Marshal sorts map keys; keep the output identical
+		parts := make([]string, 0, len(keys))
+		for _, k := range keys {
+			kJSON, _ := json.Marshal(k)
+			if expr, ok := strings.CutPrefix(headers[k], "js:"); ok {
+				// Raw JS: never escapeQuotes this — \u0027 outside a string
+				// literal is a JS syntax error.
+				parts = append(parts, string(kJSON)+":("+expr+")")
+				continue
+			}
+			vJSON, _ := json.Marshal(headers[k])
+			parts = append(parts, string(kJSON)+":"+escapeQuotes(string(vJSON)))
+		}
+		h = "{" + strings.Join(parts, ",") + "}"
 	}
 	// The URL rides into the evaluated JS as a JSON string literal
 	// (json.Marshal is injection-proof embedding: quotes, backslashes,
@@ -361,7 +419,10 @@ func (r *Runner) fetchReq(ctx context.Context, u string, headers map[string]stri
 	// set, so a plain GET emits the exact RequestInit TestFetchExpression
 	// pins. Method and body ride in as JSON-marshaled string literals
 	// (injection-proof, like the URL); single quotes are forced to \u0027.
-	opts := "{credentials: 'include', headers: " + escapeQuotes(h)
+	// Headers are NOT escapeQuotes'd wholesale: a js: expression inside
+	// them is raw JS, where \u0027 is a syntax error (plain values are
+	// escaped per-value at build time instead).
+	opts := "{credentials: 'include', headers: " + h
 	if m := strings.ToUpper(strings.TrimSpace(method)); m != "" && m != "GET" {
 		mJSON, _ := json.Marshal(m)
 		opts += ", method: " + escapeQuotes(string(mJSON))

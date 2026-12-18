@@ -141,3 +141,76 @@ offers:
 		t.Fatalf("body not parsed: %q", f.Body)
 	}
 }
+
+// paginate body-offset mode: the wire form must carry every field (a
+// silently-dropped bodyParam would flip the step to single-page fetches)
+// and the validation rules must reject the malformed combinations.
+func TestPaginateBodyMode(t *testing.T) {
+	valid := `
+id: acme
+name: Acme
+baseUrl: https://offers.acme.example
+offers:
+  - name: cat
+    fetchApi: /api/offers-page
+    method: POST
+    body: '{"sections":[{"page_size":5}]}'
+    paginate:
+      bodyParam: page_offset
+      bodyStep: 5
+      totalPath: sections.0.total
+      maxPages: 12
+    extract:
+      items: "sections.0.offers[*]"
+      fields:
+        merchant: name
+`
+	b, err := Parse([]byte(valid), "body.yaml")
+	if err != nil {
+		t.Fatalf("valid body-mode config must parse: %v", err)
+	}
+	p := b.Offers[0].FetchAPI.Paginate
+	if p == nil || p.BodyParam != "page_offset" || p.BodyStep != 5 || p.TotalPath != "sections.0.total" || p.MaxPages != 12 {
+		t.Fatalf("body-mode paginate fields not preserved: %+v", p)
+	}
+
+	invalid := []struct{ name, yaml, want string }{
+		{"bodyStep required", `
+id: acme
+name: Acme
+baseUrl: https://offers.acme.example
+offers:
+  - name: cat
+    fetchApi: /x
+    paginate: {bodyParam: page_offset, totalPath: sections.0.total}
+    extract: {items: "a[*]", fields: {merchant: name}}
+`, "bodyStep must be > 0"},
+		{"totalPath required", `
+id: acme
+name: Acme
+baseUrl: https://offers.acme.example
+offers:
+  - name: cat
+    fetchApi: /x
+    paginate: {bodyParam: page_offset, bodyStep: 5}
+    extract: {items: "a[*]", fields: {merchant: name}}
+`, "requires totalPath"},
+		{"cursor modes mutually exclusive", `
+id: acme
+name: Acme
+baseUrl: https://offers.acme.example
+offers:
+  - name: cat
+    fetchApi: /x
+    paginate: {bodyParam: page_offset, bodyStep: 5, totalPath: t, cursorParam: c, cursorPath: p}
+    extract: {items: "a[*]", fields: {merchant: name}}
+`, "mutually exclusive"},
+	}
+	for _, tc := range invalid {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := Parse([]byte(tc.yaml), "bad.yaml"); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("want error %q, got %v", tc.want, err)
+			}
+		})
+	}
+}

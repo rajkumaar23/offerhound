@@ -23,8 +23,15 @@ func TestFetchExpression(t *testing.T) {
 		{"empty map sends empty record", map[string]string{}, "", "headers: {}", "null"},
 		{"real headers preserved", map[string]string{"Accept": "application/json"}, "",
 			`headers: {"Accept":"application/json"}`, "null"},
-		{"hostile url is JSON-escaped, never raw", nil, `https://x.test/";alert(1);` + "`${1}`",
-			"fetch(\"https://x.test/\\\";alert(1);" + "`" + "${1}" + "`" + "\",", `/";alert(1)`},
+		{"hostile url is JSON-escaped, never raw", nil, `https://x.test/";alert(1);` + "`" + `${1}` + "`",
+			"fetch(\"https://x.test/\\\";alert(1);" + "`" + "${1}" + "`\",", `/";alert(1)`},
+		// A "js:" header value is a page-evaluated expression, embedded raw
+		// into the fetch init — for tokens the page mints itself (short-lived
+		// cardholder JWTs in localStorage).
+		{"js: header embeds live expression", map[string]string{"X-Token": "js:localStorage.getItem('T')"}, "",
+			`headers: {"X-Token":(localStorage.getItem('T'))}`, "null"},
+		{"plain and js headers mix, keys sorted", map[string]string{"Z-Plain": "z", "A-Js": "js:window.T"}, "",
+			`headers: {"A-Js":(window.T),"Z-Plain":"z"}`, "null"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
