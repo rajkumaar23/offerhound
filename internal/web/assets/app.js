@@ -79,6 +79,7 @@ function expiryTag(iso) {
   const dl = daysLeft(iso);
   if (dl === null) return "";
   if (dl < 0) return `<span class="tag expired">expired</span>`;
+  if (dl === 0) return `<span class="tag expiring">today</span>`;
   if (dl <= 60) return `<span class="tag${dl <= 7 ? " expiring" : ""}">${dl}d left</span>`;
   const parts = String(iso).split("-").map(Number);
   if (parts.length !== 3 || !MONTHS[parts[1] - 1]) return "";
