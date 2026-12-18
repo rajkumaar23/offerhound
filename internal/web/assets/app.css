@@ -10,7 +10,7 @@
   --amber: #d98f2b; --amber-soft: rgba(217,143,43,.12);
   --red: #eb5757; --red-soft: rgba(235,87,87,.12);
   --ring: rgba(94,106,210,.45);
-  --header-bg: rgba(8,9,10,.82); --hover-border: #3a3f4a;
+  --header-bg: rgba(8,9,10,.82); --toolbar-bg: rgba(8,9,10,.94); --hover-border: #3a3f4a;
 }
 /* Light theme — toggled via html.light (head inline script + app.js).
    Same hue family, inverted luminance; accents darkened for contrast on white. */
@@ -23,7 +23,7 @@
   --amber: #b57a1a; --amber-soft: rgba(181,122,26,.10);
   --red: #d64848; --red-soft: rgba(214,72,72,.10);
   --ring: rgba(94,106,210,.35);
-  --header-bg: rgba(247,248,250,.85); --hover-border: #cdd1d8;
+  --header-bg: rgba(247,248,250,.85); --toolbar-bg: rgba(247,248,250,.94); --hover-border: #cdd1d8;
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -79,7 +79,16 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 96px; }
 
 .toolbar {
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
-  padding-bottom: 14px; border-bottom: 1px solid var(--border-soft); margin-bottom: 16px;
+  padding: 10px 24px 14px; border-bottom: 1px solid var(--border-soft);
+  /* Sticky under the header: search + filters stay reachable while scrolling
+     a long offer list. --header-h is synced to the real header height by
+     app.js (resize + content changes). The negative horizontal margins =
+     main's padding make the backdrop full-bleed, so cards never peek through
+     the chip gaps; no margin-bottom — a margin band would show content
+     scrolling through it while pinned. */
+  position: sticky; top: var(--header-h, 54px); z-index: 9;
+  background: var(--toolbar-bg); backdrop-filter: blur(14px);
+  margin-inline: -24px;
 }
 .searchwrap { position: relative; flex: 0 1 340px; min-width: 220px; }
 .sicon { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--faint); pointer-events: none; }
@@ -102,7 +111,7 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 96px; }
    shows it, so the dot only appears in the phone layout (see media query). */
 .chip .dot { display: none; margin-right: 5px; }
 .chip-all-short { display: none; }
-.meta { color: var(--faint); font-size: 12.5px; margin: 2px 2px 12px; }
+.meta { color: var(--faint); font-size: 12.5px; margin: 12px 2px 12px; }
 
 /* the grid */
 .results {
@@ -198,6 +207,7 @@ main { max-width: 1280px; margin: 0 auto; padding: 20px 24px 96px; }
   .chip-all-short { display: inline; }
   .searchwrap { flex: 1 1 100%; }
   .vdiv { display: none; }
+  .toolbar { padding-inline: 14px; margin-inline: -14px; }
   /* Filter rows never orphan-wrap: each row scrolls horizontally instead. */
   .toolbar .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
                    min-width: 0; max-width: 100%; flex-shrink: 1; }

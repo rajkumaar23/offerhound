@@ -224,6 +224,7 @@ async function renderSources() {
     .concat(sources.map((b) =>
       `<button class="chip" data-source="${esc(b.key)}"><span class="dot ${esc(b.status)}"></span>${esc(b.name)}</button>`));
   $("#sourceChips").innerHTML = chips.join("");
+  syncStickyTop(); // source chips can change header/toolbar height (wrapping)
   // Fade the right edge only when the row genuinely overflows (narrow phones).
   const row = $("#sourceChips");
   row.classList.toggle("scrollable", row.scrollWidth > row.clientWidth + 1);
@@ -240,6 +241,16 @@ function shortAgo(iso) {
   if (h < 48) return `${Math.round(h)}h`;
   return `${Math.round(h / 24)}d`;
 }
+
+/* The sticky toolbar pins at top: var(--header-h). Keep that var equal to the
+   REAL header height — it changes with width (source-strip wrapping), font
+   loading, and theme — so the toolbar never overlaps or gaps the header. */
+function syncStickyTop() {
+  const h = document.querySelector("header");
+  if (h) document.documentElement.style.setProperty("--header-h", h.offsetHeight + "px");
+}
+window.addEventListener("resize", syncStickyTop);
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(syncStickyTop);
 
 async function pollHuman() {
   try {
@@ -317,6 +328,7 @@ function applyTheme(theme) {
 })();
 
 renderUsers().then(renderAll);
+syncStickyTop();
 setInterval(pollHuman, 5000);
 setInterval(renderSources, 30000);
 
