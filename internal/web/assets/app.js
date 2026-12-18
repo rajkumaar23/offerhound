@@ -163,8 +163,12 @@ async function renderResults() {
     // reward line does not already say.
     const short = shortDesc(g.description);
     const showDesc = short && normText(short) !== normReward(g.rewardText);
+    // Card-face reward reads as a title, so compress its boilerplate the same
+    // way the description is: "Earn 15% back on a single purchase, up to a
+    // total of $3" -> "15% back up to $3". Full text stays in the sheet.
+    const reward = shortDesc(g.rewardText) || g.rewardText;
     return `<button class="offer" data-i="${i}">
-      <div class="head">${avatar(g.merchant)}<span class="headtext"><span class="merchant">${esc(g.merchant)}</span><span class="reward">${esc(g.rewardText)}</span></span></div>
+      <div class="head">${avatar(g.merchant)}<span class="headtext"><span class="merchant">${esc(g.merchant)}</span><span class="reward">${esc(reward)}</span></span></div>
       ${showDesc ? `<div class="sub">${esc(short)}</div>` : ""}
       <div class="cards">${g.cards.map((c) =>
         `<span class="cardchip">${esc(c.cardLabel || "default")}</span>`).join("")}</div>
@@ -188,7 +192,7 @@ function openSheet(g) {
     </div>`;
   }).join("");
   $("#sheetBody").innerHTML = `
-    <div class="sheet-head">${avatar(g.merchant)}<h2>${esc(g.merchant)} <span style="color:var(--accent-hi)">${esc(g.rewardText)}</span></h2></div>
+    <div class="sheet-head">${avatar(g.merchant)}<h2>${esc(g.merchant)} <span style="color:var(--accent-hi)">${esc(shortDesc(g.rewardText) || g.rewardText)}</span></h2></div>
     <div class="sub">${esc(g.source)}${g.channel ? " · " + esc(g.channel) : ""}</div>
     ${g.description ? `<h3>Description</h3><div class="notes">${esc(g.description)}</div>` : ""}
     <h3>On your cards (${g.cards.length})</h3>${perCard}
