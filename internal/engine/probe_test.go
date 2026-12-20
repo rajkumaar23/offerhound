@@ -24,7 +24,10 @@ type fakeBrowser struct {
 }
 
 func (f *fakeBrowser) Navigate(context.Context, string) error { return nil }
-func (f *fakeBrowser) EvaluateJSON(_ context.Context, expr string) (string, error) {
+func (f *fakeBrowser) EvaluateJSON(ctx context.Context, expr string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	f.lastExpr = expr
 	f.exprs = append(f.exprs, expr)
 	body := f.body

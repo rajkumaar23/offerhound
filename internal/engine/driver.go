@@ -128,6 +128,9 @@ func (b *cdpBrowser) ensureTab(ctx context.Context) error {
 }
 
 func (b *cdpBrowser) Navigate(ctx context.Context, url string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := b.ensureTab(ctx); err != nil {
 		return err
 	}
@@ -135,6 +138,9 @@ func (b *cdpBrowser) Navigate(ctx context.Context, url string) error {
 }
 
 func (b *cdpBrowser) EvaluateJSON(ctx context.Context, expr string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if err := b.ensureTab(ctx); err != nil {
 		return "", err
 	}
@@ -146,6 +152,9 @@ func (b *cdpBrowser) EvaluateJSON(ctx context.Context, expr string) (string, err
 }
 
 func (b *cdpBrowser) WaitFor(ctx context.Context, sel, jsPath string, mustExist bool, timeout time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := b.ensureTab(ctx); err != nil {
 		return err
 	}
@@ -164,6 +173,9 @@ func (b *cdpBrowser) WaitFor(ctx context.Context, sel, jsPath string, mustExist 
 }
 
 func (b *cdpBrowser) Click(ctx context.Context, sel, jsPath string, trusted bool, timeout time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := b.ensureTab(ctx); err != nil {
 		return err
 	}
@@ -193,6 +205,9 @@ func (b *cdpBrowser) Click(ctx context.Context, sel, jsPath string, trusted bool
 }
 
 func (b *cdpBrowser) Fill(ctx context.Context, sel, jsPath, value string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := b.ensureTab(ctx); err != nil {
 		return err
 	}
@@ -409,6 +424,9 @@ func humanPause(minMs, maxMs int64) {
 }
 
 func (b *cdpBrowser) CurrentURL(ctx context.Context) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	if err := b.ensureTab(ctx); err != nil {
 		return "", err
 	}

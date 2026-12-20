@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -60,5 +62,24 @@ func TestLimiterAdaptiveBackoff(t *testing.T) {
 	}
 	if l.delay < 600*time.Millisecond {
 		t.Fatalf("delay fell below base: %v", l.delay)
+	}
+}
+
+// The pacing wait must bail out on a canceled run ctx (Ctrl-C) instead of
+// sleeping out the delay on a dead context.
+func TestLimiterAcquireHonorsCanceledCtx(t *testing.T) {
+	l := newLimiter(config.RateLimit{
+		RequestsPerRun: 10,
+		DelayBetween:   config.Duration(2 * time.Second),
+	})
+	l.last = time.Now()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	start := time.Now()
+	if err := l.acquire(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("acquire on canceled ctx = %v, want context.Canceled", err)
+	}
+	if time.Since(start) > 50*time.Millisecond {
+		t.Fatalf("acquire blocked on canceled ctx for %v", time.Since(start))
 	}
 }

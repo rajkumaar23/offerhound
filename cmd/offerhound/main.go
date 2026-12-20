@@ -12,6 +12,7 @@ import (
 	"strings"
 	"syscall"
 	"text/tabwriter"
+	"time"
 
 	"github.com/rajkumaar23/offerhound/internal/config"
 	"github.com/rajkumaar23/offerhound/internal/engine"
@@ -201,11 +202,12 @@ func syncSource(ctx context.Context, b *config.Source, worker string, verbose bo
 		return err
 	}
 	if flagServer != "" {
-		if err := client.Ingest(ctx, engine.IngestReq{
+		req := engine.IngestReq{
 			User: flagUser, Source: b.ID, Bank: b.ID, Worker: worker, Complete: res.Complete, Note: note,
 			Cards: res.Cards, Offers: res.Offers,
-		}); err != nil {
-			return fmt.Errorf("push to server: %w", err)
+		}
+		if err := pushSource(ctx, client, req); err != nil {
+			return err
 		}
 	}
 	fmt.Printf("%s: %d offers (%d cards)%s\n", b.ID, len(res.Offers), len(res.Cards),
@@ -228,6 +230,50 @@ func syncSource(ctx context.Context, b *config.Source, worker string, verbose bo
 	return nil
 }
 
+// pushTimeout bounds the per-source server push. The push context is
+// detached from the run ctx so Ctrl-C mid-run can't drop completed work.
+const pushTimeout = 60 * time.Second
+
+// pushSource pushes one source's collection to the server on a context
+// detached from the run ctx: Ctrl-C cancels the run ctx, and a completed
+// collection must still land instead of being dropped by an earlier
+// interrupt. Bounded by pushTimeout (the HTTP client caps the POST at 60s
+// too).
+func pushSource(ctx context.Context, client *engine.Client, req engine.IngestReq) error {
+	pushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pushTimeout)
+	defer cancel()
+	if err := client.Ingest(pushCtx, req); err != nil {
+		return fmt.Errorf("push to server: %w", err)
+	}
+	return nil
+}
+
+// runSources walks the requested sources in order: sync, push (per source,
+// inside syncFn), then the next source. An interrupted ctx (Ctrl-C) stops
+// before starting the next source — the one already running has returned
+// and pushed. Failing sources are recorded and do not stop the walk.
+func runSources(ctx context.Context, ids []string, sources map[string]*config.Source,
+	sync func(context.Context, *config.Source, string) error, host string) []string {
+	var errs []string
+	for i, id := range ids {
+		if ctx.Err() != nil {
+			rest := ids[i:]
+			errs = append(errs, fmt.Sprintf("interrupted; %d source(s) skipped: %s",
+				len(rest), strings.Join(rest, " ")))
+			break
+		}
+		b, ok := sources[id]
+		if !ok {
+			errs = append(errs, fmt.Sprintf("%s: no such source config", id))
+			continue
+		}
+		if err := sync(ctx, b, host); err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", id, err))
+		}
+	}
+	return errs
+}
+
 func cmdSync() *cobra.Command {
 	return &cobra.Command{
 		Use:   "sync [source ...]",
@@ -248,17 +294,10 @@ func cmdSync() *cobra.Command {
 			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 			host, _ := os.Hostname()
-			var errs []string
-			for _, id := range argsOr(args, sources) {
-				b, ok := sources[id]
-				if !ok {
-					errs = append(errs, fmt.Sprintf("%s: no such source config", id))
-					continue
-				}
-				if err := syncSource(ctx, b, host, true); err != nil {
-					errs = append(errs, fmt.Sprintf("%s: %v", id, err))
-				}
-			}
+			errs := runSources(ctx, argsOr(args, sources), sources,
+				func(c context.Context, b *config.Source, host string) error {
+					return syncSource(c, b, host, true)
+				}, host)
 			if len(errs) > 0 {
 				return fmt.Errorf("%s", strings.Join(errs, "\n"))
 			}

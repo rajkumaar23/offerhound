@@ -59,8 +59,14 @@ server, a VM with Chrome); the phone needs the UI from *somewhere always up*
   SQLite directly; `serve` reads it. Zero network.
 - **Split mode** (normal for phone access): `serve` on the always-on host is
   the only writer of truth; browser hosts run `offerhound worker
-  --server https://… --token …` (or cron'd `sync --server …`). All traffic
+  --server https://… --token … (or cron'd `sync --server …`). All traffic
   is **outbound from the browser host** — no port-forwarding onto the Mac.
+- **Sync is sequential per source**: collect → push to `--server` → next
+  source. Ctrl-C cancels the run ctx: prompts and pacing waits return
+  immediately, an already-collected source still pushes on a detached
+  context (60s cap) so completed work is never dropped, an interrupted
+  in-progress collection pushes partial + stale-marked, and the walk skips
+  the remaining sources instead of starting them on a dead ctx.
 - One server can be fed by N worker hosts (Mac for Cap One's attach-mode,
   a VM for headless runs). Workers register `(hostID, sources[])`; the UI's
   "Run now" enqueues a job any eligible worker claims.

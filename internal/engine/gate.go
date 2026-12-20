@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -38,15 +39,37 @@ func (g *StoreGate) Ask(ctx context.Context, source, prompt string, timeout time
 }
 
 // StdinGate prompts on the terminal — headful single-machine UX.
-type StdinGate struct{}
+type StdinGate struct {
+	in io.Reader // nil => os.Stdin; tests inject a pipe
+}
 
-func (StdinGate) Ask(_ context.Context, _, prompt string, _ time.Duration) (string, error) {
+// Ask blocks on a terminal line, but honors ctx: Ctrl-C cancels the run ctx
+// and the prompt returns immediately instead of staying parked on Scanln.
+func (g StdinGate) Ask(ctx context.Context, _, prompt string, _ time.Duration) (string, error) {
 	fmt.Printf("\n🐕 offerhound needs you: %s\n> ", prompt)
-	var answer string
-	if _, err := fmt.Scanln(&answer); err != nil {
-		return "", fmt.Errorf("no answer entered: %w", err)
+	in := g.in
+	if in == nil {
+		in = os.Stdin
 	}
-	return answer, nil
+	type reply struct {
+		answer string
+		err    error
+	}
+	ch := make(chan reply, 1)
+	go func() {
+		var answer string
+		if _, err := fmt.Fscanln(in, &answer); err != nil {
+			ch <- reply{"", fmt.Errorf("no answer entered: %w", err)}
+			return
+		}
+		ch <- reply{answer, nil}
+	}()
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case r := <-ch:
+		return r.answer, r.err
+	}
 }
 
 // resolveCredential materializes a credential reference at run time.

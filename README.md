@@ -46,6 +46,13 @@ offerhound doctor              # validate browser/display/sandbox before a sync
   offers are marketing data); writes need `X-Offerhound-Token`, checked
   against a SHA-256 hash — `serve --token-hash` keeps the plaintext off the
   server entirely.
+- **Sequential, push-as-you-go sync** — `sync` walks sources one at a time:
+  collect, push to `--server` immediately, then move to the next. Ctrl-C
+  cancels the run context: prompts and pacing waits return at once, a
+  collection that already finished still pushes (detached, 60s-capped
+  context), an interrupted in-progress collection is pushed partial and
+  stale-marked, and the remaining sources are skipped rather than started on
+  a dead context.
 
 ## Quick start
 

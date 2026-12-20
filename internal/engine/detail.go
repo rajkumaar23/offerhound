@@ -49,7 +49,7 @@ func (r *Runner) enrichDetails(ctx context.Context, f *config.FetchAPISpec, vars
 			r.logf("detail url template (%s): %v", id, err)
 			continue
 		}
-		if err := lim.acquire(); err != nil {
+		if err := lim.acquire(ctx); err != nil {
 			return
 		}
 		body, status, retryAfter, err := r.fetch(ctx, u, f.Detail.Headers)

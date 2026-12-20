@@ -58,6 +58,10 @@ func (r *Runner) now() time.Time {
 // Run executes login (probe-gated) then all offers steps.
 func (r *Runner) Run(ctx context.Context) Result {
 	res := Result{Complete: true}
+	if err := ctx.Err(); err != nil {
+		res.Err = err
+		return res
+	}
 	if err := r.Browser.Navigate(ctx, r.Source.BaseURL); err != nil {
 		res.Err = fmt.Errorf("open base url: %w", err)
 		return res
@@ -92,9 +96,21 @@ func (r *Runner) Run(ctx context.Context) Result {
 		if f == nil {
 			continue
 		}
+		// Interrupted (Ctrl-C): stop walking the offers steps; whatever
+		// was already collected stays a partial result (Complete=false).
+		if ctx.Err() != nil {
+			res.SkippedLog = append(res.SkippedLog, ctx.Err().Error())
+			res.Complete = false
+			break
+		}
 		doneSteps++
 		r.logf("offers[%d/%d] %s...", doneSteps, totalSteps, f.Name)
-		if err := lim.acquire(); err != nil {
+		if err := lim.acquire(ctx); err != nil {
+			if ctx.Err() != nil {
+				res.SkippedLog = append(res.SkippedLog, err.Error())
+				res.Complete = false
+				break
+			}
 			res.Err = err
 			return res
 		}
@@ -104,6 +120,7 @@ func (r *Runner) Run(ctx context.Context) Result {
 				res.Err = fmt.Errorf("offers[%d] each: %w", i, err)
 				return res
 			}
+			canceled := false
 			for _, item := range items {
 				vars := map[string]any{f.Each.As: jsonRawToAny(item)}
 				if f.Each.CardLabel != "" {
@@ -120,7 +137,14 @@ func (r *Runner) Run(ctx context.Context) Result {
 					res.SkippedLog = append(res.SkippedLog, err.Error())
 					res.Complete = false
 					r.logf("offers[%d] each item failed: %v", i, err)
+					if ctx.Err() != nil {
+						canceled = true
+						break // interrupted: don't churn remaining items on a dead ctx
+					}
 				}
+			}
+			if canceled {
+				break
 			}
 			continue
 		}
@@ -128,6 +152,9 @@ func (r *Runner) Run(ctx context.Context) Result {
 			res.SkippedLog = append(res.SkippedLog, err.Error())
 			res.Complete = false
 			r.logf("offers[%d] failed: %v", i, err)
+			if ctx.Err() != nil {
+				break // interrupted: partial collection, remaining steps skipped
+			}
 		}
 	}
 	res.Offers = offer.Dedupe(res.Offers)
@@ -278,7 +305,7 @@ func (r *Runner) fetchExtract(ctx context.Context, f *config.FetchAPISpec, vars 
 			}
 			cursor = next.String()
 		}
-		if err := lim.acquire(); err != nil {
+		if err := lim.acquire(ctx); err != nil {
 			return err
 		}
 	}
@@ -660,12 +687,16 @@ func newLimiter(rl config.RateLimit) *limiter {
 	return l
 }
 
-func (l *limiter) acquire() error {
+func (l *limiter) acquire(ctx context.Context) error {
 	if l.used >= l.max {
 		return fmt.Errorf("per-run request budget (%d) exhausted", l.max)
 	}
 	if d := time.Since(l.last); d < l.delay {
-		time.Sleep(l.delay - d)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(l.delay - d):
+		}
 	}
 	l.used++
 	l.last = time.Now()
