@@ -6,7 +6,7 @@ require (
 	github.com/chromedp/cdproto v0.161.8
 	github.com/chromedp/chromedp v0.24.8
 	github.com/spf13/cobra v1.10.2
-	github.com/tidwall/gjson v1.21.3
+	github.com/tidwall/gjson v1.22.0
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.64.0
 )
