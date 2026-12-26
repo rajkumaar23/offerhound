@@ -135,6 +135,32 @@ type WaitSpec struct {
 	Timeout  Duration `yaml:"timeout"`
 }
 
+// NavigateSpec is a navigation target, optionally gated by a predicate.
+// When When is set and its predicate never turns truthy within its timeout,
+// the navigation is SKIPPED (a soft branch): use it for "only leave this
+// page when we're clearly not where we need to be" flows, e.g. land on an
+// issuer's marketing sign-in home only when the signed-in SSO handoff did not
+// deliver us to the offers app. Mirrors the human.when skip semantics.
+type NavigateSpec struct {
+	URL  string    `yaml:"url"`
+	When *WaitSpec `yaml:"when,omitempty"`
+}
+
+// UnmarshalYAML accepts both the legacy scalar form (`navigate: <url>`)
+// and the gated mapping form (`navigate: {url:, when:}`).
+func (n *NavigateSpec) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.ScalarNode {
+		return value.Decode(&n.URL)
+	}
+	type alias NavigateSpec
+	var a alias
+	if err := value.Decode(&a); err != nil {
+		return err
+	}
+	*n = NavigateSpec(a)
+	return nil
+}
+
 // ClickSpec: trusted=true dispatches real CDP mouse events (React popups
 // opened via window.open ignore synthetic clicks).
 type ClickSpec struct {
@@ -224,7 +250,7 @@ const (
 // Step is one tagged union member. Exactly one kind should be set;
 // fetchApi steps carry their extract/each/paginate inline (flattened).
 type Step struct {
-	Navigate     *string       `yaml:"-"`
+	Navigate     *NavigateSpec `yaml:"-"`
 	WaitSelector *WaitSpec     `yaml:"-"`
 	WaitNotVis   *WaitSpec     `yaml:"-"`
 	Click        *ClickSpec    `yaml:"-"`
@@ -238,7 +264,7 @@ type Step struct {
 // stepYAML is the flat wire form; fetchApi fields live at the same level as
 // the step tags for config ergonomics.
 type stepYAML struct {
-	Navigate     *string           `yaml:"navigate"`
+	Navigate     *NavigateSpec     `yaml:"navigate"`
 	WaitSelector *WaitSpec         `yaml:"waitSelector"`
 	WaitNotVis   *WaitSpec         `yaml:"waitNotVisible"`
 	Click        *ClickSpec        `yaml:"click"`
@@ -416,6 +442,19 @@ func (s *Step) validate() error {
 	}
 	if len(ts) > 1 {
 		return fmt.Errorf("exactly one step kind allowed, got %v", ts)
+	}
+	if n := s.Navigate; n != nil {
+		if n.URL == "" {
+			return fmt.Errorf("navigate needs a url")
+		}
+		if w := n.When; w != nil {
+			if w.Selector == "" && w.JSPath == "" {
+				return fmt.Errorf("navigate.when needs selector or js_path")
+			}
+			if w.Timeout == 0 {
+				return fmt.Errorf("navigate.when needs an explicit timeout")
+			}
+		}
 	}
 	if w := s.WaitSelector; w != nil {
 		if w.Selector == "" && w.JSPath == "" {

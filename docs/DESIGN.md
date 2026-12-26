@@ -204,7 +204,7 @@ offers:
 
 | step | purpose | notable options |
 |---|---|---|
-| `navigate` | goto URL | |
+| `navigate` | goto URL | `when: {js_path/selector, timeout}` — soft branch: navigate only if the predicate turns truthy; skip on timeout (mirrors `human.when`) |
 | `waitSelector` / `waitNotVisible` | sync on SPA | `timeout` mandatory — never unbounded |
 | `click` | click element | `trusted: true` ⇒ CDP `Input.dispatchMouseEvent` (React popups block synthetic clicks); `js_path` for generated-Id DOM |
 | `fill` | type into input | `value` / `valueFrom: credential.X`; native-setter + input events for React |

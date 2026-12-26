@@ -376,7 +376,7 @@ func stepDesc(s *config.Step) string {
 	}
 	switch {
 	case s.Navigate != nil:
-		return "navigate " + *s.Navigate
+		return "navigate " + s.Navigate.URL
 	case s.WaitSelector != nil:
 		return "waitSelector " + pick(s.WaitSelector.Selector, s.WaitSelector.JSPath)
 	case s.WaitNotVis != nil:
@@ -517,8 +517,13 @@ func (r *Runner) runSteps(ctx context.Context, steps []config.Step) error {
 		r.logf("step: %s", stepDesc(&s))
 		switch {
 		case s.Navigate != nil:
-			if err := r.Browser.Navigate(ctx, *s.Navigate); err != nil {
-				return fmt.Errorf("navigate %s: %w", *s.Navigate, err)
+			if s.Navigate.When != nil {
+				if err := r.Browser.WaitFor(ctx, s.Navigate.When.Selector, s.Navigate.When.JSPath, true, s.Navigate.When.Timeout.Dur()); err != nil {
+					continue // predicate did not appear; branch not taken
+				}
+			}
+			if err := r.Browser.Navigate(ctx, s.Navigate.URL); err != nil {
+				return fmt.Errorf("navigate %s: %w", s.Navigate.URL, err)
 			}
 		case s.WaitSelector != nil:
 			if err := r.Browser.WaitFor(ctx, s.WaitSelector.Selector, s.WaitSelector.JSPath, true, s.WaitSelector.Timeout.Dur()); err != nil {
