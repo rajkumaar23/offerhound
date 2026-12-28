@@ -3,8 +3,8 @@ module github.com/rajkumaar23/offerhound
 go 1.26.0
 
 require (
-	github.com/chromedp/cdproto v0.161.8
-	github.com/chromedp/chromedp v0.24.8
+	github.com/chromedp/cdproto v0.162.7
+	github.com/chromedp/chromedp v0.25.0
 	github.com/spf13/cobra v1.10.2
 	github.com/tidwall/gjson v1.21.3
 	gopkg.in/yaml.v3 v3.0.1
